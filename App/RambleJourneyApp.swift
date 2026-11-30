@@ -3,7 +3,6 @@ import UIKit
 
 @main
 struct RambleJourneyApp: App {
-    @UIApplicationDelegateAdaptor(RambleDelegate.self) private var delegate
     @StateObject private var library = RecordingLibrary.shared
 
     var body: some Scene {
@@ -57,7 +56,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .refreshable { await library.refresh() }
+            .refreshable { library.resumePending() }
             .navigationTitle("Ramble Journey")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -74,10 +73,7 @@ struct LibraryView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
-            while !Task.isCancelled {
-                await library.refresh()
-                try? await Task.sleep(for: .seconds(4))
-            }
+            library.resumePending()
         }
         .alert("Ramble Journey", isPresented: Binding(
             get: { library.error != nil },
@@ -138,6 +134,7 @@ private struct RecordingView: View {
     @State private var askForTitle = false
     @State private var title = ""
     @State private var copied = false
+    @State private var confirmUncertainRetry = false
     let id: UUID
 
     var body: some View {
@@ -167,6 +164,11 @@ private struct RecordingView: View {
                 TextField("录音标题", text: $title)
                 Button("取消", role: .cancel) {}
                 Button("保存") { library.rename(id, title) }
+            }
+            .confirmationDialog("确认重试", isPresented: $confirmUncertainRetry, titleVisibility: .visible) {
+                Button("重试该步骤") { library.resumeProcessing(id, allowUncertainRetry: true) }
+            } message: {
+                Text("百炼可能已经接收了上次请求。重试可能产生额外费用。")
             }
             .onDisappear { if library.playing == id { library.stopPlayback() } }
         }
@@ -228,8 +230,12 @@ private struct RecordingView: View {
             if let error = item.latest?.error {
                 Text(error).font(.footnote).foregroundStyle(.secondary)
             }
-            if item.latest?.status == .uploadFailed {
-                Button("重试上传") { library.retryUpload(id) }
+            if let run = item.latest, run.status == .paused {
+                if run.checkpoint?.paidRequest != nil {
+                    Button("重试该步骤") { confirmUncertainRetry = true }
+                } else {
+                    Button("继续处理") { library.resumeProcessing(id) }
+                }
             } else if item.latest?.status.isPending != true {
                 if item.raw == nil {
                     Button(item.latest == nil ? "转成文字" : "重新转写") { library.beginProcessing(id) }
@@ -245,8 +251,8 @@ private struct RecordingView: View {
     private func spending(_ item: Recording) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("本录音 AI 费用估算").font(.subheadline.weight(.semibold))
-            LabeledContent("Fun-ASR 转写", value: estimatedSpend(item.charges.filter { $0.model == "fun-asr" }))
-            LabeledContent("Qwen 精修", value: estimatedSpend(item.charges.filter { $0.model == "qwen3.7-plus" }))
+            LabeledContent("Fun-ASR 转写", value: estimatedSpend(item.charges.filter { $0.model == DashScope.asrModel }))
+            LabeledContent("Qwen 精修", value: estimatedSpend(item.charges.filter { $0.model == DashScope.editModel }))
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -258,20 +264,20 @@ private struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("editingPrompt") private var prompt = ""
     @AppStorage("personalGlossary") private var glossary = ""
-    @State private var connection = CloudConnection.load()
+    @State private var key = DashScopeCredential.load()
     @State private var error: String?
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("转写服务") {
-                    TextField("https://你的服务地址", text: $connection.address)
+                Section {
+                    SecureField("百炼 API Key", text: $key)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    SecureField("访问令牌", text: $connection.token)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                } header: {
+                    Text("百炼 · 北京地域")
+                } footer: {
+                    Text("同一个 Key 用于临时上传、转写和精修，保存在这台设备的钥匙串中。")
                 }
                 Section {
                     TextEditor(text: $prompt)
@@ -298,7 +304,7 @@ private struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
-                        do { try connection.save(); dismiss() }
+                        do { try DashScopeCredential.save(key); dismiss() }
                         catch { self.error = error.localizedDescription }
                     }
                 }

@@ -1,145 +1,109 @@
+import BackgroundTasks
 import Foundation
 import Security
 import UIKit
 
-struct CloudConnection {
-    var address: String
-    var token: String
-
-    private static let key: [String: Any] = [
+enum DashScopeCredential {
+    private static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "Ramble Journey",
-        kSecAttrAccount as String: "server-access"
+        kSecAttrAccount as String: "dashscope-api-key"
     ]
 
-    static func load() -> CloudConnection {
-        var request = key
+    static func load() -> String {
+        var request = query
         request[kSecReturnData as String] = true
         var result: CFTypeRef?
         SecItemCopyMatching(request as CFDictionary, &result)
-        let token = (result as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        return CloudConnection(address: UserDefaults.standard.string(forKey: "serverAddress") ?? "", token: token)
+        return (result as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 
-    var origin: URL? {
-        guard let parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              parts.scheme == "https", parts.host != nil, parts.user == nil, parts.password == nil,
-              parts.query == nil, parts.fragment == nil,
-              parts.path.isEmpty || parts.path == "/" else { return nil }
-        return parts.url
-    }
-
-    func save() throws {
-        if address.isEmpty && token.isEmpty {
-            let status = SecItemDelete(Self.key as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw CloudError.keychain }
-            UserDefaults.standard.removeObject(forKey: "serverAddress")
+    static func save(_ input: String) throws {
+        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty {
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw CloudSettingError.keychain }
             return
         }
-        guard let origin, !token.isEmpty, !token.contains(where: \.isWhitespace) else { throw CloudError.configuration }
-        let data = Data(token.utf8)
-        var status = SecItemUpdate(Self.key as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard !key.contains(where: \.isWhitespace) else { throw CloudSettingError.invalidKey }
+        let data = Data(key.utf8)
+        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
-            var item = Self.key
+            var item = query
             item[kSecValueData as String] = data
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             status = SecItemAdd(item as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw CloudError.keychain }
-        UserDefaults.standard.set(origin.absoluteString, forKey: "serverAddress")
-    }
-
-    func request(record: UUID, run: UUID) throws -> URLRequest {
-        guard let origin, !token.isEmpty else { throw CloudError.configuration }
-        let path = "v1/recordings/\(record.uuidString.lowercased())/runs/\(run.uuidString.lowercased())"
-        var request = URLRequest(url: origin.appending(path: path))
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        return request
+        guard status == errSecSuccess else { throw CloudSettingError.keychain }
     }
 }
 
-enum CloudError: LocalizedError {
-    case configuration, keychain, settingsTooLarge, response(Int)
+enum CloudSettingError: LocalizedError {
+    case invalidKey, keychain
 
     var errorDescription: String? {
         switch self {
-        case .configuration: "请输入 HTTPS 服务地址和访问令牌。"
-        case .keychain: "无法保存服务访问令牌。"
-        case .settingsTooLarge: "Prompt 和词表合计过长，请缩短到 12 KB 以内。"
-        case .response(let status):
-            switch status {
-            case 401: "服务访问令牌无效。"
-            case 409: "请先完成原稿转写，并填写精修 Prompt。"
-            case 413: "音频文件超出上传大小限制。"
-            default: "服务返回 HTTP \(status)。"
+        case .invalidKey: "请在设置中填写北京地域的百炼 API Key。"
+        case .keychain: "无法将百炼 API Key 写入钥匙串。"
+        }
+    }
+}
+
+@MainActor
+final class TranscriptionSchedule {
+    private var handlers: Set<String> = []
+    private var scheduled: Set<UUID> = []
+    private var work: [UUID: Task<Void, Never>] = [:]
+
+    func start(id: UUID, title: String, process: @escaping @MainActor (BGContinuedProcessingTask?) async -> Bool) {
+        guard work[id] == nil, !scheduled.contains(id) else { return }
+        guard UIApplication.shared.applicationState != .background else { return }
+
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let identifier = bundleID + ".transcribe." + id.uuidString.lowercased()
+            if !handlers.contains(identifier) {
+                let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
+                    Task { @MainActor in
+                        guard let self, let task = task as? BGContinuedProcessingTask else {
+                            task.setTaskCompleted(success: false)
+                            return
+                        }
+                        self.scheduled.remove(id)
+                        self.launch(id: id, task: task, process: process)
+                    }
+                }
+                if registered { handlers.insert(identifier) }
+            }
+            if handlers.contains(identifier) {
+                let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: title, subtitle: "准备处理录音")
+                request.strategy = .fail
+                do {
+                    try BGTaskScheduler.shared.submit(request)
+                    scheduled.insert(id)
+                    return
+                } catch {
+                    // The foreground run can still make progress when the system declines background time.
+                }
             }
         }
-    }
-}
-
-final class CloudTransfers: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    static let shared = CloudTransfers()
-    static let identifier = "org.ramblejourney.background-upload"
-
-    @MainActor var completion: (() -> Void)?
-    @MainActor var onTransfer: ((UUID, UUID, String?) -> Void)?
-
-    lazy var session: URLSession = {
-        let options = URLSessionConfiguration.background(withIdentifier: Self.identifier)
-        options.isDiscretionary = false
-        options.sessionSendsLaunchEvents = true
-        options.timeoutIntervalForResource = 24 * 60 * 60
-        return URLSession(configuration: options, delegate: self, delegateQueue: nil)
-    }()
-
-    @MainActor
-    func upload(record: UUID, run: ProcessingRun, file: URL) throws {
-        var request = try CloudConnection.load().request(record: record, run: run.id)
-        let encoded = try JSONEncoder().encode(run.settings)
-        let header = encoded.base64EncodedString()
-        guard encoded.count <= 12_000, header.count <= 16_000 else { throw CloudError.settingsTooLarge }
-        request.httpMethod = "PUT"
-        request.setValue(header, forHTTPHeaderField: "X-Ramble-Settings")
-        request.setValue(run.refineOnly ? "application/json" : "audio/mp4", forHTTPHeaderField: "Content-Type")
-        if let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-            request.setValue(String(bytes), forHTTPHeaderField: "Content-Length")
-        }
-        let task = session.uploadTask(with: request, fromFile: file)
-        task.taskDescription = record.uuidString + "/" + run.id.uuidString
-        task.resume()
+        launch(id: id, task: nil, process: process)
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let path = task.originalRequest?.url?.pathComponents ?? []
-        guard path.count >= 3, let record = UUID(uuidString: path[path.count - 3]),
-              let run = UUID(uuidString: path[path.count - 1]) else { return }
-        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
-        let failure = error?.localizedDescription ?? ((200..<300).contains(status) ? nil : CloudError.response(status).errorDescription)
-        Task { @MainActor in self.onTransfer?(record, run, failure) }
-    }
-
-    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        Task { @MainActor in
-            completion?()
-            completion = nil
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-final class RambleDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
-                     completionHandler: @escaping () -> Void) {
-        guard identifier == CloudTransfers.identifier else {
-            completionHandler()
+    private func launch(id: UUID, task: BGContinuedProcessingTask?,
+                        process: @escaping @MainActor (BGContinuedProcessingTask?) async -> Bool) {
+        guard work[id] == nil else {
+            task?.setTaskCompleted(success: false)
             return
         }
-        _ = RecordingLibrary.shared
-        CloudTransfers.shared.completion = completionHandler
-        _ = CloudTransfers.shared.session
+        task?.progress.totalUnitCount = 100
+        task?.expirationHandler = { [weak self] in
+            Task { @MainActor in self?.work[id]?.cancel() }
+        }
+        work[id] = Task {
+            let success = await process(task)
+            task?.expirationHandler = nil
+            task?.setTaskCompleted(success: success)
+            work[id] = nil
+        }
     }
 }

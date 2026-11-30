@@ -11,7 +11,12 @@ struct Recording: Codable, Identifiable {
     var runs: [ProcessingRun] = []
 
     var latest: ProcessingRun? { runs.last }
-    var charges: [Charge] { runs.flatMap(\.charges) }
+    var charges: [Charge] {
+        runs.flatMap { run in
+            guard run.status == .paused, let request = run.checkpoint?.paidRequest else { return run.charges }
+            return run.charges + [Charge(model: request.model, micros: nil)]
+        }
+    }
 }
 
 struct EditingSettings: Codable {
@@ -26,15 +31,16 @@ struct ProcessingRun: Codable, Identifiable {
     var status = Stage.uploading
     var charges: [Charge] = []
     var error: String?
+    var checkpoint: TranscriptionCheckpoint?
 }
 
 enum Stage: String, Codable {
-    case uploading, queued, transcribing, refining, ready, failed, uploadFailed
+    case uploading, queued, transcribing, refining, ready, paused, failed, uploadFailed
 
     var isPending: Bool {
         switch self {
         case .uploading, .queued, .transcribing, .refining: true
-        case .ready, .failed, .uploadFailed: false
+        case .ready, .paused, .failed, .uploadFailed: false
         }
     }
 
@@ -45,18 +51,34 @@ enum Stage: String, Codable {
         case .transcribing: "正在转写"
         case .refining: "正在精修"
         case .ready: "文稿已就绪"
+        case .paused: "处理已暂停"
         case .failed: "处理失败"
         case .uploadFailed: "上传失败"
         }
     }
 }
 
-struct RemoteRun: Decodable {
-    let status: Stage
-    let raw: String?
-    let refined: String?
-    let charges: [Charge]
-    let error: String?
+struct TranscriptionCheckpoint: Codable {
+    var upload: TemporaryAudio?
+    var taskID: String?
+    var paidRequest: PaidRequest?
+    var editedChunks: [String] = []
+}
+
+enum PaidRequest: String, Codable {
+    case transcription, editing
+
+    var model: String {
+        switch self {
+        case .transcription: DashScope.asrModel
+        case .editing: DashScope.editModel
+        }
+    }
+}
+
+struct TemporaryAudio: Codable {
+    let url: String
+    let validUntil: Date
 }
 
 struct Charge: Codable {

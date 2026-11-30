@@ -1,5 +1,6 @@
 import ActivityKit
 import AVFAudio
+import BackgroundTasks
 import SwiftUI
 
 @MainActor
@@ -30,7 +31,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     private var lastIslandUpdate: TimeInterval = 0
     private var requestingMicrophone = false
     private var interruption: NSObjectProtocol?
-    private var refreshing = false
+    private let processing = TranscriptionSchedule()
     private var storageAvailable = false
 
     override private init() {
@@ -43,11 +44,9 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             }
             storageAvailable = true
             recoverRecordings()
+            cleanInterruptedUploads()
         } catch {
             self.error = "无法读取录音资料库。\(error.localizedDescription)"
-        }
-        CloudTransfers.shared.onTransfer = { [weak self] id, run, failure in
-            self?.uploadCompleted(id: id, run: run, failure: failure)
         }
         interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
                                                                object: nil, queue: .main) { [weak self] notification in
@@ -65,13 +64,32 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     }
 
     private func recoverRecordings() {
-        guard recordings.contains(where: \.isCapturing) else { return }
-        for index in recordings.indices where recordings[index].isCapturing {
-            let url = audioURL(recordings[index].id)
-            recordings[index].duration = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
-            recordings[index].isCapturing = false
+        var changed = false
+        for index in recordings.indices {
+            if recordings[index].isCapturing {
+                let url = audioURL(recordings[index].id)
+                recordings[index].duration = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
+                recordings[index].isCapturing = false
+                changed = true
+            }
+            if let runIndex = recordings[index].runs.indices.last {
+                var run = recordings[index].runs[runIndex]
+                if run.checkpoint == nil && (run.status.isPending || run.status == .uploadFailed) {
+                    run.status = .failed
+                    run.error = "此任务来自旧版服务。可从手机里的录音重新转写。"
+                    recordings[index].runs[runIndex] = run
+                    changed = true
+                }
+            }
         }
-        persist()
+        if changed { persist() }
+    }
+
+    private func cleanInterruptedUploads() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("upload-") && file.pathExtension == "multipart" {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     private func audioURL(_ id: UUID) -> URL {
@@ -150,7 +168,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if CloudConnection.load().origin != nil, recordings[index].duration > 0 {
+        if !DashScopeCredential.load().isEmpty, recordings[index].duration > 0 {
             beginProcessing(id)
         }
     }
@@ -267,99 +285,130 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         guard let index = recordings.firstIndex(where: { $0.id == id }),
               recordings[index].latest?.status.isPending != true,
               !recordings[index].isCapturing, recordings[index].duration > 0 else { return }
-        let connection = CloudConnection.load()
-        guard connection.origin != nil, !connection.token.isEmpty else {
-            error = CloudError.configuration.errorDescription
+        guard !DashScopeCredential.load().isEmpty else {
+            error = CloudSettingError.invalidKey.errorDescription
             return
         }
         let settings = self.settings
-        guard let encoded = try? JSONEncoder().encode(settings), encoded.count <= 12_000 else {
-            error = CloudError.settingsTooLarge.errorDescription
-            return
-        }
         if refineOnly && settings.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             error = "请先在设置中填写精修 Prompt。"
             return
         }
-        let run = ProcessingRun(id: UUID(), refineOnly: refineOnly, settings: settings)
+        let run = ProcessingRun(id: UUID(), refineOnly: refineOnly, settings: settings,
+                                status: refineOnly ? .refining : .uploading, checkpoint: TranscriptionCheckpoint())
         recordings[index].runs.append(run)
-        submit(id, run: run)
-    }
-
-    func retryUpload(_ id: UUID) {
-        guard let item = recordings.first(where: { $0.id == id }), var run = item.latest, run.status == .uploadFailed else { return }
-        run.status = .uploading
-        run.error = nil
-        updateRun(id: id, run: run.id) { $0 = run }
-        submit(id, run: run)
-    }
-
-    private func submit(_ id: UUID, run: ProcessingRun) {
         do {
             try writeIndex()
-            let file = run.refineOnly ? folder.appending(path: run.id.uuidString + ".json") : audioURL(id)
-            if run.refineOnly {
-                try Data("{}".utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            }
-            try CloudTransfers.shared.upload(record: id, run: run, file: file)
+            startProcessing(recordings[index], run)
         } catch {
-            uploadCompleted(id: id, run: run.id, failure: error.localizedDescription)
+            recordings[index].runs.removeLast()
+            self.error = error.localizedDescription
         }
     }
 
-    private func uploadCompleted(id: UUID, run: UUID, failure: String?) {
-        try? FileManager.default.removeItem(at: folder.appending(path: run.uuidString + ".json"))
-        updateRun(id: id, run: run) {
-            guard $0.status == .uploading || $0.status == .uploadFailed else { return }
-            $0.status = failure == nil ? .queued : .uploadFailed
-            $0.error = failure
+    func resumeProcessing(_ id: UUID, allowUncertainRetry: Bool = false) {
+        guard let recording = recordings.first(where: { $0.id == id }), var run = recording.latest,
+              run.status == .paused, var checkpoint = run.checkpoint else { return }
+        guard !DashScopeCredential.load().isEmpty else {
+            error = CloudSettingError.invalidKey.errorDescription
+            return
+        }
+        if let uncertain = checkpoint.paidRequest {
+            guard allowUncertainRetry else { return }
+            run.charges.append(Charge(model: uncertain.model, micros: nil))
+            checkpoint.paidRequest = nil
+            run.checkpoint = checkpoint
+        }
+        run.error = nil
+        if recording.raw != nil || run.refineOnly {
+            run.status = .refining
+        } else {
+            run.status = checkpoint.taskID == nil ? .uploading : .transcribing
+        }
+        do {
+            try saveRun(record: id, run: run)
+            startProcessing(recording, run)
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 
-    private func updateRun(id: UUID, run: UUID, change: (inout ProcessingRun) -> Void) {
+    func resumePending() {
+        guard !DashScopeCredential.load().isEmpty else { return }
+        for recording in recordings {
+            guard let run = recording.latest, run.checkpoint != nil, run.status.isPending else { continue }
+            startProcessing(recording, run)
+        }
+    }
+
+    private func startProcessing(_ recording: Recording, _ run: ProcessingRun) {
+        processing.start(id: run.id, title: "正在整理录音") { [weak self] task in
+            guard let self else { return false }
+            return await self.process(record: recording.id, runID: run.id, task: task)
+        }
+    }
+
+    private func process(record id: UUID, runID: UUID, task: BGContinuedProcessingTask?) async -> Bool {
+        guard let recording = recordings.first(where: { $0.id == id }), let run = recording.latest,
+              run.id == runID, run.status.isPending else { return false }
+        let key = DashScopeCredential.load()
+        guard !key.isEmpty else { return false }
+        let pipeline = DirectPipeline(service: DashScope(apiKey: key))
+        updateProgress(task, run: run, raw: recording.raw)
+        do {
+            try await pipeline.process(audio: audioURL(id), raw: recording.raw, run: run) { state, raw, refined in
+                try self.saveRun(record: id, run: state, raw: raw, refined: refined)
+                self.updateProgress(task, run: state, raw: raw)
+            }
+            return true
+        } catch {
+            guard var saved = recordings.first(where: { $0.id == id })?.latest, saved.id == runID else { return false }
+            if saved.checkpoint?.paidRequest != nil {
+                saved.status = .paused
+                saved.error = DashScopeError.uncertainRequest.errorDescription
+            } else if Task.isCancelled {
+                saved.error = "系统暂停了处理。回到 App 时会继续。"
+            } else {
+                if saved.status != .failed { saved.status = .paused }
+                saved.error = error.localizedDescription
+            }
+            try? saveRun(record: id, run: saved)
+            return false
+        }
+    }
+
+    private func updateProgress(_ task: BGContinuedProcessingTask?, run: ProcessingRun, raw: String?) {
+        guard let task else { return }
+        let percent: Int
+        switch run.status {
+        case .uploading: percent = 10
+        case .queued: percent = 30
+        case .transcribing: percent = raw == nil ? 45 : 65
+        case .refining:
+            let total = raw.map { DirectPipeline.split($0).count } ?? 1
+            let done = run.checkpoint?.editedChunks.count ?? 0
+            percent = 70 + done * 25 / max(total, 1)
+        case .ready: percent = 100
+        case .failed, .paused, .uploadFailed: return
+        }
+        if task.progress.completedUnitCount != Int64(percent) {
+            task.progress.completedUnitCount = Int64(percent)
+            task.updateTitle("正在整理录音", subtitle: run.status.label)
+        }
+    }
+
+    private func saveRun(record id: UUID, run: ProcessingRun, raw: String? = nil, refined: String? = nil) throws {
         guard let index = recordings.firstIndex(where: { $0.id == id }),
-              let runIndex = recordings[index].runs.firstIndex(where: { $0.id == run }) else { return }
-        change(&recordings[index].runs[runIndex])
-        persist()
-    }
-
-    func refresh() async {
-        guard !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false }
-        let pending = recordings.compactMap { item -> (UUID, ProcessingRun)? in
-            guard let run = item.latest, run.status.isPending || run.status == .uploadFailed else { return nil }
-            return (item.id, run)
-        }
-        guard !pending.isEmpty else { return }
-        let active = await CloudTransfers.shared.session.allTasks
-        let connection = CloudConnection.load()
-        await withTaskGroup(of: (UUID, UUID, RemoteRun?, Bool)?.self) { group in
-            for (id, run) in pending {
-                let uploading = active.contains { $0.taskDescription == id.uuidString + "/" + run.id.uuidString }
-                group.addTask {
-                    guard let request = try? connection.request(record: id, run: run.id) else { return nil }
-                    guard let (data, response) = try? await URLSession.shared.data(for: request),
-                          let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
-                    let remote = status == 200 ? try? JSONDecoder().decode(RemoteRun.self, from: data) : nil
-                    return (id, run.id, remote, status == 404 && run.status == .uploading && !uploading)
-                }
-            }
-            for await result in group {
-                guard let (id, run, remote, lostUpload) = result else { continue }
-                if let remote {
-                    guard let index = recordings.firstIndex(where: { $0.id == id && $0.latest?.id == run }) else { continue }
-                    if let raw = remote.raw { recordings[index].raw = raw }
-                    if let refined = remote.refined { recordings[index].refined = refined }
-                    updateRun(id: id, run: run) { current in
-                        current.status = remote.status
-                        current.charges = remote.charges
-                        current.error = remote.error
-                    }
-                } else if lostUpload, recordings.first(where: { $0.id == id })?.latest?.status == .uploading {
-                    uploadCompleted(id: id, run: run, failure: "上传已中断，点击重试。")
-                }
-            }
+              let runIndex = recordings[index].runs.firstIndex(where: { $0.id == run.id }) else { return }
+        let original = recordings[index]
+        if let raw { recordings[index].raw = raw }
+        if let refined { recordings[index].refined = refined }
+        recordings[index].runs[runIndex] = run
+        do {
+            try writeIndex()
+        } catch {
+            recordings[index] = original
+            throw error
         }
     }
 }

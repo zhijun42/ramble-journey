@@ -4,13 +4,43 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		C00000000000000000000001 /* DashScope.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DashScope.swift;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000002 /* DirectPipeline.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DirectPipeline.swift;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000003 /* Transcription */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000002 /* Transcription/Recording.swift */,
+				C00000000000000000000001 /* DashScope.swift */,
+				C00000000000000000000002 /* DirectPipeline.swift */,
+			);
+			path = Transcription;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000004 /* DashScope.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = C00000000000000000000001 /* DashScope.swift */;
+		};
+		C00000000000000000000005 /* DirectPipeline.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = C00000000000000000000002 /* DirectPipeline.swift */;
+		};
 		B00000000000000000000001 /* App/RambleJourneyApp.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = RambleJourneyApp.swift;
 			sourceTree = "<group>";
 		};
-		B00000000000000000000002 /* App/Recording.swift */ = {
+		B00000000000000000000002 /* Transcription/Recording.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = Recording.swift;
@@ -38,7 +68,6 @@
 			isa = PBXGroup;
 			children = (
 				B00000000000000000000001 /* App/RambleJourneyApp.swift */,
-				B00000000000000000000002 /* App/Recording.swift */,
 				B00000000000000000000003 /* App/RecordingLibrary.swift */,
 				B00000000000000000000004 /* App/Cloud.swift */,
 				B00000000000000000000005 /* App/Info.plist */,
@@ -108,6 +137,7 @@
 			isa = PBXGroup;
 			children = (
 				B00000000000000000000006 /* App */,
+				C00000000000000000000003 /* Transcription */,
 				B00000000000000000000008 /* Shared */,
 				B0000000000000000000000B /* LiveActivity */,
 				B0000000000000000000000E /* Products */,
@@ -150,9 +180,9 @@
 			isa = PBXBuildFile;
 			fileRef = B00000000000000000000001 /* App/RambleJourneyApp.swift */;
 		};
-		B00000000000000000000017 /* App/Recording.swift in RambleJourney */ = {
+		B00000000000000000000017 /* Transcription/Recording.swift in RambleJourney */ = {
 			isa = PBXBuildFile;
-			fileRef = B00000000000000000000002 /* App/Recording.swift */;
+			fileRef = B00000000000000000000002 /* Transcription/Recording.swift */;
 		};
 		B00000000000000000000018 /* App/RecordingLibrary.swift in RambleJourney */ = {
 			isa = PBXBuildFile;
@@ -171,7 +201,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				B00000000000000000000016 /* App/RambleJourneyApp.swift in RambleJourney */,
-				B00000000000000000000017 /* App/Recording.swift in RambleJourney */,
+				B00000000000000000000017 /* Transcription/Recording.swift in RambleJourney */,
+				C00000000000000000000004 /* DashScope.swift in Sources */,
+				C00000000000000000000005 /* DirectPipeline.swift in Sources */,
 				B00000000000000000000018 /* App/RecordingLibrary.swift in RambleJourney */,
 				B00000000000000000000019 /* App/Cloud.swift in RambleJourney */,
 				B0000000000000000000001A /* Shared/RecordingActivity.swift in RambleJourney */,

@@ -2,33 +2,24 @@
 
 ## iPhone app
 
-Open `RambleJourney.xcodeproj` and select the shared **RambleJourney** scheme. The project builds with Xcode 26.3 and the iOS 26.2 SDK. To run on iPhone, select a signing team for both the app and the Live Activity target. If you change the app's bundle identifier, keep the extension's identifier under the same prefix.
+Open `RambleJourney.xcodeproj` and select the shared **RambleJourney** scheme. The project builds with Xcode 26.3 and the iOS 26.2 SDK. To run on iPhone, select a signing team for the app and the Live Activity target. If you change the app's bundle identifier, keep the extension's identifier under the same prefix.
 
-The app can record, rename and replay audio immediately. The settings page enables transcription once it has your Worker HTTPS origin and access token. Enter the editing Prompt and optional glossary there. With an empty Prompt, new recordings produce the raw transcript. The project starts with an empty personal library and settings.
+Recordings can be made, renamed and played locally. To enable transcription, enter a Beijing-region DashScope API key in the app settings. The same key authorizes temporary audio upload, Fun-ASR and Qwen. The key is stored in the iOS Keychain. Add an editing Prompt and glossary in the same settings page. An empty Prompt produces the raw transcript.
 
-## Cloudflare Worker
+## Direct processing
 
-The Worker uses a private R2 bucket and Workflows. In `Server/`, authenticate Wrangler against your own Cloudflare account, then run:
+When you end a recording, iOS can grant a continued processing task. The app uploads the file to DashScope temporary storage using a short-lived upload policy, submits the private temporary URL to Fun-ASR, and sends the finished text to Qwen if a Prompt is configured. Audio, drafts and processing checkpoints are kept on the phone. DashScope expires the temporary audio after 48 hours. [Apple background processing](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados) · [DashScope temporary files](https://help.aliyun.com/zh/model-studio/get-temporary-file-url/)
 
-```sh
-npx wrangler r2 bucket create ramble-journey-private
-npx wrangler deploy
-npx wrangler secret put DASHSCOPE_API_KEY
-npx wrangler secret put APP_ACCESS_TOKEN
-```
+The saved task ID lets the app query the same Fun-ASR job after it resumes. If a paid request was interrupted before the result was saved, the app pauses that run and asks before retrying. Completed edit chunks and measured usage stay recorded. Cost estimates use reported speech duration and per-call usage at published Beijing-region list prices. [Fun-ASR pricing](https://help.aliyun.com/zh/model-studio/model-pricing) · [Qwen3.7-Plus pricing](https://help.aliyun.com/zh/model-studio/qwen3-7-plus)
 
-Create a Beijing-region DashScope key that can call both Fun-ASR and Qwen. Create a separate random app access token, for example with `openssl rand -hex 32`. Enter the resulting Worker HTTPS origin and the app access token in the iPhone app. Use a direct HTTPS origin with no redirects. If you change the bucket name, update `Server/wrangler.toml` before deployment.
-
-The Worker authorizes app requests with the bearer token. It stages the audio in R2 and grants Fun-ASR temporary access through a signed URL. The app keeps its own copy of all audio. The Worker keeps transcripts and cost records in R2 and removes staged audio when the job finishes.
-
-Cost estimates use Fun-ASR speech duration and Qwen per-call usage at published Beijing-region list prices. The billing console reflects actual discounts, quotas and charges. [Fun-ASR and Model Studio pricing](https://help.aliyun.com/zh/model-studio/model-pricing) · [Qwen3.7-Plus pricing](https://help.aliyun.com/zh/model-studio/qwen3-7-plus)
+`Server/` retains the initial Cloudflare workflow for comparison. To try the original end-to-end Cloudflare path, use the matching app and deployment instructions at commit `c4cbd79`.
 
 ## Local checks
 
 ```sh
-node --test Server/pipeline.test.mjs
+swift test
 xcodebuild -project RambleJourney.xcodeproj -scheme RambleJourney \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The backend tests exercise signed media retrieval, duplicate uploads, ASR and refinement accounting, editing failure and re-refinement. Use the phone for the lock-screen and headset checks in [SPEC.md](SPEC.md).
+On iPhone 17, test an approximately 20-minute recording on your regular network. Lock the phone as soon as you stop recording and verify the time to the raw and edited drafts. Repeat with a one-hour recording and with a disconnect during processing. Once an ASR task has been submitted, reopen the app after an interruption and check that it resumes the same job.

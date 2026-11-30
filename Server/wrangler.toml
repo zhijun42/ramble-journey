@@ -1,0 +1,12 @@
+name = "ramble-journey"
+main = "worker.mjs"
+compatibility_date = "2025-10-01"
+
+[[r2_buckets]]
+binding = "DATA"
+bucket_name = "ramble-journey-private"
+
+[[workflows]]
+binding = "PROCESS_RECORDING"
+name = "ramble-journey-process"
+class_name = "ProcessRecording"

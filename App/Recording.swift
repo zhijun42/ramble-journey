@@ -1,0 +1,80 @@
+import Foundation
+
+struct Recording: Codable, Identifiable {
+    let id: UUID
+    let createdAt: Date
+    var title: String
+    var duration: TimeInterval = 0
+    var isCapturing = true
+    var raw: String?
+    var refined: String?
+    var runs: [ProcessingRun] = []
+
+    var latest: ProcessingRun? { runs.last }
+    var charges: [Charge] { runs.flatMap(\.charges) }
+}
+
+struct EditingSettings: Codable {
+    var prompt = ""
+    var glossary = ""
+}
+
+struct ProcessingRun: Codable, Identifiable {
+    let id: UUID
+    let refineOnly: Bool
+    let settings: EditingSettings
+    var status = Stage.uploading
+    var charges: [Charge] = []
+    var error: String?
+}
+
+enum Stage: String, Codable {
+    case uploading, queued, transcribing, refining, ready, failed, uploadFailed
+
+    var isPending: Bool {
+        switch self {
+        case .uploading, .queued, .transcribing, .refining: true
+        case .ready, .failed, .uploadFailed: false
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .uploading: "等待上传"
+        case .queued: "排队中"
+        case .transcribing: "正在转写"
+        case .refining: "正在精修"
+        case .ready: "文稿已就绪"
+        case .failed: "处理失败"
+        case .uploadFailed: "上传失败"
+        }
+    }
+}
+
+struct RemoteRun: Decodable {
+    let status: Stage
+    let raw: String?
+    let refined: String?
+    let charges: [Charge]
+    let error: String?
+}
+
+struct Charge: Codable {
+    let model: String
+    let micros: Int?
+}
+
+func estimatedSpend(_ charges: [Charge]) -> String {
+    let known = charges.compactMap(\.micros)
+    let amount = Double(known.reduce(0, +)) / 1_000_000
+    if known.isEmpty && !charges.isEmpty { return "暂缺用量" }
+    let formatted = amount.formatted(.currency(code: "CNY").precision(.fractionLength(2...4)))
+    return known.count == charges.count ? formatted : formatted + " + 未知"
+}
+
+func durationLabel(_ duration: TimeInterval) -> String {
+    let total = Int(max(0, duration))
+    let minutes = total / 60
+    if minutes >= 60 { return String(format: "%d:%02d:%02d", minutes / 60, minutes % 60, total % 60) }
+    return String(format: "%02d:%02d", minutes, total % 60)
+}

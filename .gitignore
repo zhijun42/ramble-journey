@@ -1,0 +1,10 @@
+.DS_Store
+DerivedData/
+xcuserdata/
+*.xcuserstate
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+*.m4a
+*.ipa

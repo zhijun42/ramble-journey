@@ -1,0 +1,370 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		B00000000000000000000001 /* App/RambleJourneyApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = RambleJourneyApp.swift;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000002 /* App/Recording.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Recording.swift;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000003 /* App/RecordingLibrary.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = RecordingLibrary.swift;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000004 /* App/Cloud.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Cloud.swift;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000005 /* App/Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000006 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000001 /* App/RambleJourneyApp.swift */,
+				B00000000000000000000002 /* App/Recording.swift */,
+				B00000000000000000000003 /* App/RecordingLibrary.swift */,
+				B00000000000000000000004 /* App/Cloud.swift */,
+				B00000000000000000000005 /* App/Info.plist */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000007 /* Shared/RecordingActivity.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = RecordingActivity.swift;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000008 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000007 /* Shared/RecordingActivity.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		B00000000000000000000009 /* LiveActivity/RambleActivity.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = RambleActivity.swift;
+			sourceTree = "<group>";
+		};
+		B0000000000000000000000A /* LiveActivity/Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		B0000000000000000000000B /* LiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000009 /* LiveActivity/RambleActivity.swift */,
+				B0000000000000000000000A /* LiveActivity/Info.plist */,
+			);
+			path = LiveActivity;
+			sourceTree = "<group>";
+		};
+		B0000000000000000000000C /* RambleJourney.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = RambleJourney.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B0000000000000000000000D /* RambleActivity.appex */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.app-extension;
+			includeInIndex = 0;
+			path = RambleActivity.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B0000000000000000000000E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B0000000000000000000000C /* RambleJourney.app */,
+				B0000000000000000000000D /* RambleActivity.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B0000000000000000000000F /* Main Group */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000006 /* App */,
+				B00000000000000000000008 /* Shared */,
+				B0000000000000000000000B /* LiveActivity */,
+				B0000000000000000000000E /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B00000000000000000000010 /* Embedded Widget */ = {
+			isa = PBXBuildFile;
+			fileRef = B0000000000000000000000D /* RambleActivity.appex */;
+			settings = {
+				ATTRIBUTES = (
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
+		B00000000000000000000011 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B00000000000000000000010 /* Embedded Widget */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000000000000000000014 /* Widget Proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B00000000000000000000012 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B00000000000000000000013;
+			remoteInfo = RambleActivity;
+		};
+		B00000000000000000000015 /* Widget Dependency */ = {
+			isa = PBXTargetDependency;
+			target = B00000000000000000000013 /* RambleActivity */;
+			targetProxy = B00000000000000000000014 /* Widget Proxy */;
+		};
+		B00000000000000000000016 /* App/RambleJourneyApp.swift in RambleJourney */ = {
+			isa = PBXBuildFile;
+			fileRef = B00000000000000000000001 /* App/RambleJourneyApp.swift */;
+		};
+		B00000000000000000000017 /* App/Recording.swift in RambleJourney */ = {
+			isa = PBXBuildFile;
+			fileRef = B00000000000000000000002 /* App/Recording.swift */;
+		};
+		B00000000000000000000018 /* App/RecordingLibrary.swift in RambleJourney */ = {
+			isa = PBXBuildFile;
+			fileRef = B00000000000000000000003 /* App/RecordingLibrary.swift */;
+		};
+		B00000000000000000000019 /* App/Cloud.swift in RambleJourney */ = {
+			isa = PBXBuildFile;
+			fileRef = B00000000000000000000004 /* App/Cloud.swift */;
+		};
+		B0000000000000000000001A /* Shared/RecordingActivity.swift in RambleJourney */ = {
+			isa = PBXBuildFile;
+			fileRef = B00000000000000000000007 /* Shared/RecordingActivity.swift */;
+		};
+		B0000000000000000000001B /* RambleJourney Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000000000000000000016 /* App/RambleJourneyApp.swift in RambleJourney */,
+				B00000000000000000000017 /* App/Recording.swift in RambleJourney */,
+				B00000000000000000000018 /* App/RecordingLibrary.swift in RambleJourney */,
+				B00000000000000000000019 /* App/Cloud.swift in RambleJourney */,
+				B0000000000000000000001A /* Shared/RecordingActivity.swift in RambleJourney */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B0000000000000000000001D /* RambleJourney */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B0000000000000000000001C /* RambleJourney Configurations */;
+			buildPhases = (
+				B0000000000000000000001B /* RambleJourney Sources */,
+				B00000000000000000000011 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B00000000000000000000015 /* Widget Dependency */,
+			);
+			name = RambleJourney;
+			productName = RambleJourney;
+			productReference = B0000000000000000000000C /* RambleJourney.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B0000000000000000000001E /* RambleJourney Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ramblejourney.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B0000000000000000000001F /* RambleJourney Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ramblejourney.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		B0000000000000000000001C /* RambleJourney Configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B0000000000000000000001E /* RambleJourney Debug */,
+				B0000000000000000000001F /* RambleJourney Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000000000000000000020 /* LiveActivity/RambleActivity.swift in RambleActivity */ = {
+			isa = PBXBuildFile;
+			fileRef = B00000000000000000000009 /* LiveActivity/RambleActivity.swift */;
+		};
+		B00000000000000000000021 /* Shared/RecordingActivity.swift in RambleActivity */ = {
+			isa = PBXBuildFile;
+			fileRef = B00000000000000000000007 /* Shared/RecordingActivity.swift */;
+		};
+		B00000000000000000000022 /* RambleActivity Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000000000000000000020 /* LiveActivity/RambleActivity.swift in RambleActivity */,
+				B00000000000000000000021 /* Shared/RecordingActivity.swift in RambleActivity */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000000000000000000013 /* RambleActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000000000000000000023 /* RambleActivity Configurations */;
+			buildPhases = (
+				B00000000000000000000022 /* RambleActivity Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RambleActivity;
+			productName = RambleActivity;
+			productReference = B0000000000000000000000D /* RambleActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B00000000000000000000024 /* RambleActivity Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ramblejourney.app.recording;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+			};
+			name = Debug;
+		};
+		B00000000000000000000025 /* RambleActivity Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ramblejourney.app.recording;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+			};
+			name = Release;
+		};
+		B00000000000000000000023 /* RambleActivity Configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000000000000000000024 /* RambleActivity Debug */,
+				B00000000000000000000025 /* RambleActivity Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000000000000000000026 /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		B00000000000000000000027 /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		B00000000000000000000028 /* Project Configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000000000000000000026 /* Project Debug */,
+				B00000000000000000000027 /* Project Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000000000000000000012 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2630;
+			};
+			buildConfigurationList = B00000000000000000000028 /* Project Configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				zh-Hans,
+			);
+			mainGroup = B0000000000000000000000F /* Main Group */;
+			productRefGroup = B0000000000000000000000E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B0000000000000000000001D /* RambleJourney */,
+				B00000000000000000000013 /* RambleActivity */,
+			);
+		};
+	};
+	rootObject = B00000000000000000000012 /* Project object */;
+}

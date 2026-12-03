@@ -34,6 +34,35 @@
 			isa = PBXBuildFile;
 			fileRef = C00000000000000000000002 /* DirectPipeline.swift */;
 		};
+		C00000000000000000000006 /* DefaultEditingPrompt.txt */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			path = DefaultEditingPrompt.txt;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000007 /* DefaultEditingPrompt.txt in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = C00000000000000000000006 /* DefaultEditingPrompt.txt */;
+		};
+		C00000000000000000000008 /* RambleJourney Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C00000000000000000000007 /* DefaultEditingPrompt.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C00000000000000000000009 /* Bundle Local DashScope Key */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			name = "Bundle Local DashScope Key";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nsource_key=\"$SRCROOT/App/.env.dashscope\"\nbundled_key=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/LocalDashScopeKey.txt\"\nif [ \"$CONFIGURATION\" = Debug ] && [ -s \"$source_key\" ]; then\n    /usr/bin/install -m 644 \"$source_key\" \"$bundled_key\"\nelse\n    /bin/rm -f \"$bundled_key\"\nfi\n";
+		};
 		B00000000000000000000001 /* App/RambleJourneyApp.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -71,6 +100,7 @@
 				B00000000000000000000003 /* App/RecordingLibrary.swift */,
 				B00000000000000000000004 /* App/Cloud.swift */,
 				B00000000000000000000005 /* App/Info.plist */,
+				C00000000000000000000006 /* DefaultEditingPrompt.txt */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -215,6 +245,8 @@
 			buildConfigurationList = B0000000000000000000001C /* RambleJourney Configurations */;
 			buildPhases = (
 				B0000000000000000000001B /* RambleJourney Sources */,
+				C00000000000000000000008 /* RambleJourney Resources */,
+				C00000000000000000000009 /* Bundle Local DashScope Key */,
 				B00000000000000000000011 /* Embed App Extensions */,
 			);
 			buildRules = (

@@ -62,6 +62,45 @@ final class DirectPipelineTests: XCTestCase {
     }
 
     @MainActor
+    func testReadsTheLatestPromptBeforeEveryEditRequest() async throws {
+        let raw = String(repeating: "甲", count: 2800) + "第二段。"
+        let service = FakeProvider(transcript: raw)
+        var prompt = "开始转写时的提示"
+        var runner = pipeline(service)
+        runner.currentPrompt = { prompt }
+        try await runner.process(audio: audio, raw: nil, run: makeRun()) { state, raw, _ in
+            if state.status == .transcribing, raw != nil {
+                prompt = "转写结束后更新的提示"
+            }
+            if state.checkpoint?.editedChunks.count == 1 {
+                prompt = "第一段完成后更新的提示"
+            }
+        }
+        let prompts = await service.prompts
+        XCTAssertEqual(prompts, ["转写结束后更新的提示", "第一段完成后更新的提示"])
+    }
+
+    @MainActor
+    func testClearingThePromptStopsFurtherCallsAndKeepsTheRawTranscript() async throws {
+        let raw = String(repeating: "甲", count: 2800) + "第二段。"
+        let service = FakeProvider()
+        var prompt = "整理口述"
+        var runner = pipeline(service)
+        runner.currentPrompt = { prompt }
+        var last: ProcessingRun?
+        try await runner.process(audio: audio, raw: raw, run: makeRun(refineOnly: true)) { state, original, refined in
+            last = state
+            XCTAssertEqual(original, raw)
+            XCTAssertNil(refined)
+            if state.checkpoint?.editedChunks.count == 1 { prompt = " \n" }
+        }
+        let calls = await service.calls
+        XCTAssertEqual(calls, ["edit"])
+        XCTAssertEqual(last?.status, .ready)
+        XCTAssertEqual(last?.charges.compactMap(\.micros), [8000])
+    }
+
+    @MainActor
     func testDoesNotAutomaticallyRepeatAPaidRequestAfterAmbiguousFailure() async throws {
         let failingService = FakeProvider(failSubmit: true)
         var latest = makeRun()
@@ -118,10 +157,13 @@ final class DirectPipelineTests: XCTestCase {
 private actor FakeProvider: TranscriptionProvider {
     private(set) var calls: [String] = []
     private(set) var excerpts: [EditingExcerpt] = []
+    private(set) var prompts: [String] = []
     let failSubmit: Bool
+    let transcript: String
 
-    init(failSubmit: Bool = false) {
+    init(failSubmit: Bool = false, transcript: String = "今天走路时我想了想这周要做的事。") {
         self.failSubmit = failSubmit
+        self.transcript = transcript
     }
 
     func upload(_ audio: URL) async throws -> TemporaryAudio {
@@ -137,13 +179,14 @@ private actor FakeProvider: TranscriptionProvider {
 
     func poll(_ taskID: String) async throws -> TranscriptionPoll {
         calls.append("poll:" + taskID)
-        return .finished(text: "今天走路时我想了想这周要做的事。",
+        return .finished(text: transcript,
                          charge: Charge(model: DashScope.asrModel, micros: 198_000))
     }
 
     func edit(_ excerpt: EditingExcerpt, settings: EditingSettings) async throws -> EditingResult {
         calls.append("edit")
         excerpts.append(excerpt)
+        prompts.append(settings.prompt)
         return EditingResult(text: excerpt.excerpt, charge: Charge(model: DashScope.editModel, micros: 8000))
     }
 }

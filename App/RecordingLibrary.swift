@@ -3,6 +3,19 @@ import AVFAudio
 import BackgroundTasks
 import SwiftUI
 
+enum EditingPreferences {
+    static let promptKey = "editingPrompt"
+    static let glossaryKey = "personalGlossary"
+
+    static let defaultPrompt: String = {
+        guard let url = Bundle.main.url(forResource: "DefaultEditingPrompt", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }()
+
+    static var prompt: String { UserDefaults.standard.string(forKey: promptKey) ?? defaultPrompt }
+}
+
 @MainActor
 final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate, AVAudioRecorderDelegate {
     static let shared = RecordingLibrary()
@@ -17,8 +30,8 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     @Published var error: String?
 
     var settings: EditingSettings {
-        EditingSettings(prompt: UserDefaults.standard.string(forKey: "editingPrompt") ?? "",
-                        glossary: UserDefaults.standard.string(forKey: "personalGlossary") ?? "")
+        EditingSettings(prompt: EditingPreferences.prompt,
+                        glossary: UserDefaults.standard.string(forKey: EditingPreferences.glossaryKey) ?? "")
     }
 
     private let folder = URL.applicationSupportDirectory.appending(path: "RambleJourney", directoryHint: .isDirectory)
@@ -168,7 +181,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if !DashScopeCredential.load().isEmpty, recordings[index].duration > 0 {
+        if DashScopeCredential.apiKey != nil, recordings[index].duration > 0 {
             beginProcessing(id)
         }
     }
@@ -285,8 +298,8 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         guard let index = recordings.firstIndex(where: { $0.id == id }),
               recordings[index].latest?.status.isPending != true,
               !recordings[index].isCapturing, recordings[index].duration > 0 else { return }
-        guard !DashScopeCredential.load().isEmpty else {
-            error = CloudSettingError.invalidKey.errorDescription
+        guard DashScopeCredential.apiKey != nil else {
+            error = DashScopeCredential.missingKeyMessage
             return
         }
         let settings = self.settings
@@ -309,8 +322,8 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     func resumeProcessing(_ id: UUID, allowUncertainRetry: Bool = false) {
         guard let recording = recordings.first(where: { $0.id == id }), var run = recording.latest,
               run.status == .paused, var checkpoint = run.checkpoint else { return }
-        guard !DashScopeCredential.load().isEmpty else {
-            error = CloudSettingError.invalidKey.errorDescription
+        guard DashScopeCredential.apiKey != nil else {
+            error = DashScopeCredential.missingKeyMessage
             return
         }
         if let uncertain = checkpoint.paidRequest {
@@ -334,7 +347,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     }
 
     func resumePending() {
-        guard !DashScopeCredential.load().isEmpty else { return }
+        guard DashScopeCredential.apiKey != nil else { return }
         for recording in recordings {
             guard let run = recording.latest, run.checkpoint != nil, run.status.isPending else { continue }
             startProcessing(recording, run)
@@ -351,9 +364,8 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     private func process(record id: UUID, runID: UUID, task: BGContinuedProcessingTask?) async -> Bool {
         guard let recording = recordings.first(where: { $0.id == id }), let run = recording.latest,
               run.id == runID, run.status.isPending else { return false }
-        let key = DashScopeCredential.load()
-        guard !key.isEmpty else { return false }
-        let pipeline = DirectPipeline(service: DashScope(apiKey: key))
+        guard let key = DashScopeCredential.apiKey else { return false }
+        let pipeline = DirectPipeline(service: DashScope(apiKey: key), currentPrompt: { EditingPreferences.prompt })
         updateProgress(task, run: run, raw: recording.raw)
         do {
             try await pipeline.process(audio: audioURL(id), raw: recording.raw, run: run) { state, raw, refined in

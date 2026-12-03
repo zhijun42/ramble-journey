@@ -3,6 +3,7 @@ import Foundation
 struct DirectPipeline {
     let service: any TranscriptionProvider
     var waitForASR: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(12)) }
+    var currentPrompt: (@MainActor () -> String)?
 
     @MainActor
     func process(audio: URL, raw: String?, run: ProcessingRun,
@@ -77,15 +78,14 @@ struct DirectPipeline {
             if run.refineOnly { throw DashScopeError.noSpeech }
             throw WorkflowError.stillTranscribing
         }
-        let prompt = run.settings.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else {
-            try persist(.ready)
-            return
-        }
-
         let chunks = Self.split(transcript)
         for index in chunks.indices.dropFirst(checkpoint.editedChunks.count) {
             try Task.checkCancellation()
+            if let currentPrompt { run.settings.prompt = currentPrompt() }
+            guard !run.settings.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                try persist(.ready)
+                return
+            }
             let previous = index > 0 ? String(chunks[index - 1].suffix(160)) : nil
             let following = index + 1 < chunks.count ? String(chunks[index + 1].prefix(160)) : nil
             let excerpt = EditingExcerpt(excerpt: chunks[index], previousContext: previous, followingContext: following)

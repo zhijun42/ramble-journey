@@ -262,23 +262,12 @@ private struct RecordingView: View {
 
 private struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("editingPrompt") private var prompt = ""
-    @AppStorage("personalGlossary") private var glossary = ""
-    @State private var key = DashScopeCredential.load()
-    @State private var error: String?
+    @AppStorage(EditingPreferences.promptKey) private var prompt = EditingPreferences.defaultPrompt
+    @AppStorage(EditingPreferences.glossaryKey) private var glossary = ""
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    SecureField("百炼 API Key", text: $key)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("百炼 · 北京地域")
-                } footer: {
-                    Text("同一个 Key 用于临时上传、转写和精修，保存在这台设备的钥匙串中。")
-                }
                 Section {
                     TextEditor(text: $prompt)
                         .frame(minHeight: 130)
@@ -286,7 +275,7 @@ private struct SettingsView: View {
                 } header: {
                     Text("精修 Prompt")
                 } footer: {
-                    Text("留空时只转写。填写后，可以用当前 Prompt 重新精修已有原始稿。")
+                    Text("修改自动保存，下次精修请求就会使用。留空时只转写。")
                 }
                 Section {
                     TextEditor(text: $glossary)
@@ -297,16 +286,12 @@ private struct SettingsView: View {
                 } footer: {
                     Text("写下常用人名、可能的误识别写法和对应代词。")
                 }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        do { try DashScopeCredential.save(key); dismiss() }
-                        catch { self.error = error.localizedDescription }
-                    }
+                    Button("完成") { dismiss() }
                 }
             }
         }

@@ -38,7 +38,7 @@ enum DashScopeError: LocalizedError {
         case .invalidUploadHost: return "百炼返回了无效的临时文件地址。"
         case .audioSize: return "录音文件为空或超过百炼返回的上传限制。"
         case .api(let code, let status):
-            if status == 401 || code == "InvalidApiKey" { return "百炼 API Key 无效，请在设置中更新。" }
+            if status == 401 || code == "InvalidApiKey" { return "百炼 API Key 无效，请在 Mac 上更新后重新安装。" }
             return "百炼请求失败（\(code.isEmpty ? String(status) : code)）。"
         case .taskFailed(let code): return "百炼转写任务未完成（\(code)）。"
         case .noSpeech: return "此录音没有识别出可用文字。"

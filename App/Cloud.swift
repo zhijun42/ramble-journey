@@ -1,52 +1,16 @@
 import BackgroundTasks
 import Foundation
-import Security
 import UIKit
 
 enum DashScopeCredential {
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "Ramble Journey",
-        kSecAttrAccount as String: "dashscope-api-key"
-    ]
+    static let missingKeyMessage = "此安装包未包含百炼 API Key，请在 Mac 上配置后重新安装。"
 
-    static func load() -> String {
-        var request = query
-        request[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        SecItemCopyMatching(request as CFDictionary, &result)
-        return (result as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-    }
-
-    static func save(_ input: String) throws {
-        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if key.isEmpty {
-            let status = SecItemDelete(query as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw CloudSettingError.keychain }
-            return
-        }
-        guard !key.contains(where: \.isWhitespace) else { throw CloudSettingError.invalidKey }
-        let data = Data(key.utf8)
-        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = query
-            item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(item as CFDictionary, nil)
-        }
-        guard status == errSecSuccess else { throw CloudSettingError.keychain }
-    }
-}
-
-enum CloudSettingError: LocalizedError {
-    case invalidKey, keychain
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidKey: "请在设置中填写北京地域的百炼 API Key。"
-        case .keychain: "无法将百炼 API Key 写入钥匙串。"
-        }
-    }
+    static let apiKey: String? = {
+        guard let url = Bundle.main.url(forResource: "LocalDashScopeKey", withExtension: "txt"),
+              let contents = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let key = contents.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty || key.contains(where: \.isWhitespace) ? nil : key
+    }()
 }
 
 @MainActor

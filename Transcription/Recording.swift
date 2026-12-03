@@ -27,7 +27,7 @@ struct EditingSettings: Codable {
 struct ProcessingRun: Codable, Identifiable {
     let id: UUID
     let refineOnly: Bool
-    let settings: EditingSettings
+    var settings: EditingSettings
     var status = Stage.uploading
     var charges: [Charge] = []
     var error: String?

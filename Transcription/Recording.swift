@@ -1,5 +1,36 @@
 import Foundation
 
+struct RecordingIndex: Codable {
+    var recordings: [Recording]
+    var deletedSpendMicros: Int
+
+    init(recordings: [Recording], deletedSpendMicros: Int = 0) {
+        self.recordings = recordings
+        self.deletedSpendMicros = deletedSpendMicros
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let legacyRecordings = try? container.decode([Recording].self) {
+            self.init(recordings: legacyRecordings)
+            return
+        }
+        let index = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(recordings: try index.decode([Recording].self, forKey: .recordings),
+                  deletedSpendMicros: try index.decode(Int.self, forKey: .deletedSpendMicros))
+    }
+
+    var knownSpendMicros: Int {
+        recordings.reduce(deletedSpendMicros) { $0 + $1.knownSpendMicros }
+    }
+
+    mutating func removeRecording(at index: Int) -> Recording {
+        let recording = recordings.remove(at: index)
+        deletedSpendMicros += recording.knownSpendMicros
+        return recording
+    }
+}
+
 struct Recording: Codable, Identifiable {
     let id: UUID
     let createdAt: Date
@@ -11,6 +42,8 @@ struct Recording: Codable, Identifiable {
     var runs: [ProcessingRun] = []
 
     var latest: ProcessingRun? { runs.last }
+    var knownSpendMicros: Int { charges.compactMap(\.micros).reduce(0, +) }
+
     var charges: [Charge] {
         runs.flatMap { run in
             guard run.status == .paused, let request = run.checkpoint?.paidRequest else { return run.charges }
@@ -32,6 +65,19 @@ struct ProcessingRun: Codable, Identifiable {
     var charges: [Charge] = []
     var error: String?
     var checkpoint: TranscriptionCheckpoint?
+
+    var displayError: String? {
+        let noWords = DashScopeError.noWordsCode
+        if error == "百炼转写任务未完成（\(noWords)）。" { return DashScopeError.noSpeech.errorDescription }
+        return error
+    }
+
+    var statusLabel: String {
+        if status == .failed, displayError == DashScopeError.noSpeech.errorDescription {
+            return "未识别到文字"
+        }
+        return status.label
+    }
 }
 
 enum Stage: String, Codable {
@@ -88,10 +134,14 @@ struct Charge: Codable {
 
 func estimatedSpend(_ charges: [Charge]) -> String {
     let known = charges.compactMap(\.micros)
-    let amount = Double(known.reduce(0, +)) / 1_000_000
     if known.isEmpty && !charges.isEmpty { return "暂缺用量" }
-    let formatted = amount.formatted(.currency(code: "CNY").precision(.fractionLength(2...4)))
-    return known.count == charges.count ? formatted : formatted + " + 未知"
+    let formatted = formattedSpend(micros: known.reduce(0, +))
+    return known.count == charges.count ? formatted : formatted + "（部分用量未返回）"
+}
+
+func formattedSpend(micros: Int) -> String {
+    let amount = Double(micros) / 1_000_000
+    return amount.formatted(.currency(code: "CNY").precision(.fractionLength(2...4)))
 }
 
 func durationLabel(_ duration: TimeInterval) -> String {

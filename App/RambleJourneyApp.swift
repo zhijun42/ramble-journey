@@ -18,15 +18,25 @@ struct LibraryView: View {
     @EnvironmentObject private var library: RecordingLibrary
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSettings = false
+    @State private var recordingToDelete: Recording?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     HStack {
-                        Label("累计 AI 费用估算", systemImage: "chart.bar.xaxis")
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("累计 AI 费用")
+                                Text("按已返回的用量估算")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "chart.bar.xaxis")
+                        }
                         Spacer()
-                        Text(estimatedSpend(library.recordings.flatMap(\.charges)))
+                        Text(formattedSpend(micros: library.knownSpendMicros))
                             .font(.subheadline.monospacedDigit().weight(.semibold))
                     }
                 }
@@ -42,7 +52,7 @@ struct LibraryView: View {
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(recording.title).font(.headline).lineLimit(1)
-                                    Text(recording.isCapturing ? "录音中" : recording.latest?.status.label ?? "已保存在手机")
+                                    Text(recording.isCapturing ? "录音中" : recording.latest?.statusLabel ?? "已保存在手机")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -52,6 +62,13 @@ struct LibraryView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .padding(.vertical, 3)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if !recording.isCapturing {
+                                Button(role: .destructive) { recordingToDelete = recording } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
                         }
                     }
                 }
@@ -70,6 +87,14 @@ struct LibraryView: View {
                     .background(.regularMaterial)
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .confirmationDialog("删除录音？", isPresented: Binding(
+                get: { recordingToDelete != nil },
+                set: { if !$0 { recordingToDelete = nil } }
+            ), titleVisibility: .visible, presenting: recordingToDelete) { recording in
+                Button("删除录音", role: .destructive) { library.deleteRecording(recording.id) }
+            } message: { recording in
+                Text("「\(recording.title)」的音频和文字稿将从这台手机移除。")
+            }
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -150,6 +175,9 @@ private struct RecordingView: View {
                     } else {
                         Text(item.isCapturing ? "录音中" : "没有可播放的音频")
                             .foregroundStyle(.secondary)
+                        if let error = item.latest?.displayError {
+                            Text(error).font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .padding(20)
@@ -227,7 +255,7 @@ private struct RecordingView: View {
             if let run = item.latest, run.status.isPending {
                 Label(run.status.label, systemImage: "clock").foregroundStyle(.secondary)
             }
-            if let error = item.latest?.error {
+            if let error = item.latest?.displayError {
                 Text(error).font(.footnote).foregroundStyle(.secondary)
             }
             if let run = item.latest, run.status == .paused {

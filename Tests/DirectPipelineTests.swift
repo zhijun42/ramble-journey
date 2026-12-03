@@ -137,11 +137,50 @@ final class DirectPipelineTests: XCTestCase {
             }]
         }
         """
-        let recording = try JSONDecoder().decode(Recording.self, from: Data(old.utf8))
+        let index = try JSONDecoder().decode(RecordingIndex.self, from: Data("[\(old)]".utf8))
+        let recording = try XCTUnwrap(index.recordings.first)
         XCTAssertEqual(recording.raw, "旧文稿")
         XCTAssertEqual(recording.latest?.status, .ready)
         XCTAssertEqual(recording.charges.first?.micros, 2200)
         XCTAssertNil(recording.latest?.checkpoint)
+    }
+
+    @MainActor
+    func testEmptyRecognitionResultShowsAReasonAndLeavesUnreportedUsageOutOfTheTotal() async throws {
+        let service = FakeProvider(pollError: .taskFailed(DashScopeError.noWordsCode))
+        var latest = makeRun()
+        do {
+            try await pipeline(service).process(audio: audio, raw: nil, run: latest) { state, _, _ in latest = state }
+            XCTFail("Expected empty recognition to end without a transcript")
+        } catch {
+            latest.error = error.localizedDescription
+        }
+        XCTAssertEqual(latest.status, .failed)
+        XCTAssertEqual(latest.statusLabel, "未识别到文字")
+        XCTAssertEqual(latest.displayError, DashScopeError.noSpeech.errorDescription)
+        XCTAssertEqual(estimatedSpend(latest.charges), "暂缺用量")
+        latest.error = "百炼转写任务未完成（ASR_RESPONSE_HAVE_NO_WORDS）。"
+        XCTAssertEqual(latest.statusLabel, "未识别到文字")
+
+        let failed = Recording(id: UUID(), createdAt: .now, title: "短录音", duration: 2.26, isCapturing: false, runs: [latest])
+        var finishedRun = makeRun()
+        finishedRun.charges = [Charge(model: DashScope.asrModel, micros: 11_200)]
+        let finished = Recording(id: UUID(), createdAt: .now, title: "已完成", isCapturing: false, runs: [finishedRun])
+        let index = RecordingIndex(recordings: [failed, finished])
+        XCTAssertEqual(index.knownSpendMicros, 11_200)
+    }
+
+    func testDeletingOneRecordingKeepsItsKnownSpendAndTheOtherRecording() throws {
+        var run = makeRun()
+        run.charges = [Charge(model: DashScope.asrModel, micros: 11_200), Charge(model: DashScope.editModel, micros: nil)]
+        let removed = Recording(id: UUID(), createdAt: .now, title: "待删除", isCapturing: false, runs: [run])
+        let kept = Recording(id: UUID(), createdAt: .now, title: "保留", isCapturing: false)
+        var index = RecordingIndex(recordings: [removed, kept])
+        XCTAssertEqual(index.removeRecording(at: 0).id, removed.id)
+
+        let reloaded = try JSONDecoder().decode(RecordingIndex.self, from: JSONEncoder().encode(index))
+        XCTAssertEqual(reloaded.recordings.map(\.id), [kept.id])
+        XCTAssertEqual(reloaded.knownSpendMicros, 11_200)
     }
 
     private func pipeline(_ provider: FakeProvider) -> DirectPipeline {
@@ -160,10 +199,12 @@ private actor FakeProvider: TranscriptionProvider {
     private(set) var prompts: [String] = []
     let failSubmit: Bool
     let transcript: String
+    let pollError: DashScopeError?
 
-    init(failSubmit: Bool = false, transcript: String = "今天走路时我想了想这周要做的事。") {
+    init(failSubmit: Bool = false, transcript: String = "今天走路时我想了想这周要做的事。", pollError: DashScopeError? = nil) {
         self.failSubmit = failSubmit
         self.transcript = transcript
+        self.pollError = pollError
     }
 
     func upload(_ audio: URL) async throws -> TemporaryAudio {
@@ -179,6 +220,7 @@ private actor FakeProvider: TranscriptionProvider {
 
     func poll(_ taskID: String) async throws -> TranscriptionPoll {
         calls.append("poll:" + taskID)
+        if let pollError { throw pollError }
         return .finished(text: transcript,
                          charge: Charge(model: DashScope.asrModel, micros: 198_000))
     }

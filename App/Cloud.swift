@@ -23,16 +23,15 @@ final class TranscriptionSchedule {
         guard work[id] == nil, !scheduled.contains(id) else { return }
         guard UIApplication.shared.applicationState != .background else { return }
 
-        if let bundleID = Bundle.main.bundleIdentifier {
-            let identifier = bundleID + ".transcribe." + id.uuidString.lowercased()
+        if let identifier = identifier(for: id) {
             if !handlers.contains(identifier) {
                 let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
                     Task { @MainActor in
-                        guard let self, let task = task as? BGContinuedProcessingTask else {
+                        guard let self, let task = task as? BGContinuedProcessingTask,
+                              self.scheduled.remove(id) != nil else {
                             task.setTaskCompleted(success: false)
                             return
                         }
-                        self.scheduled.remove(id)
                         self.launch(id: id, task: task, process: process)
                     }
                 }
@@ -51,6 +50,17 @@ final class TranscriptionSchedule {
             }
         }
         launch(id: id, task: nil, process: process)
+    }
+
+    func cancel(id: UUID) {
+        if scheduled.remove(id) != nil, let identifier = identifier(for: id) {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+        }
+        work[id]?.cancel()
+    }
+
+    private func identifier(for id: UUID) -> String? {
+        Bundle.main.bundleIdentifier.map { $0 + ".transcribe." + id.uuidString.lowercased() }
     }
 
     private func launch(id: UUID, task: BGContinuedProcessingTask?,

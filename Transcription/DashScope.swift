@@ -24,6 +24,8 @@ struct EditingResult {
 }
 
 enum DashScopeError: LocalizedError {
+    static let noWordsCode = "ASR_RESPONSE_HAVE_NO_WORDS"
+
     case invalidResponse, invalidUploadHost, audioSize, api(code: String, status: Int)
     case taskFailed(String), noSpeech, incompleteEdit, uncertainRequest
 
@@ -40,7 +42,8 @@ enum DashScopeError: LocalizedError {
         case .api(let code, let status):
             if status == 401 || code == "InvalidApiKey" { return "百炼 API Key 无效，请在 Mac 上更新后重新安装。" }
             return "百炼请求失败（\(code.isEmpty ? String(status) : code)）。"
-        case .taskFailed(let code): return "百炼转写任务未完成（\(code)）。"
+        case .taskFailed(let code):
+            return code == Self.noWordsCode ? Self.noSpeech.errorDescription : "百炼转写任务未完成（\(code)）。"
         case .noSpeech: return "此录音没有识别出可用文字。"
         case .incompleteEdit: return "精修稿未完整返回，已保留原始稿和费用估算。"
         case .uncertainRequest: return "上次请求的结果未确认。重试该步骤可能产生额外费用。"
@@ -124,7 +127,8 @@ struct DashScope: TranscriptionProvider {
             let text = fullText.isEmpty ? sentenceText : fullText
             return .finished(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
                              charge: Charge(model: Self.asrModel, micros: micros))
-        default: throw DashScopeError.taskFailed(reply.output.code ?? reply.output.task_status ?? "未知状态")
+        default:
+            throw DashScopeError.taskFailed(reply.output.results?.first?.code ?? reply.output.code ?? reply.output.task_status ?? "未知状态")
         }
     }
 

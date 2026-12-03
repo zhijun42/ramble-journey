@@ -29,6 +29,8 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     @Published private(set) var playhead: TimeInterval = 0
     @Published var error: String?
 
+    var knownSpendMicros: Int { recordingIndex.knownSpendMicros }
+
     var settings: EditingSettings {
         EditingSettings(prompt: EditingPreferences.prompt,
                         glossary: UserDefaults.standard.string(forKey: EditingPreferences.glossaryKey) ?? "")
@@ -36,6 +38,10 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
 
     private let folder = URL.applicationSupportDirectory.appending(path: "RambleJourney", directoryHint: .isDirectory)
     private var indexURL: URL { folder.appending(path: "recordings.json") }
+    private var deletedSpendMicros = 0
+    private var recordingIndex: RecordingIndex {
+        RecordingIndex(recordings: recordings, deletedSpendMicros: deletedSpendMicros)
+    }
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
     private var playbackID: UUID?
@@ -53,11 +59,13 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                     attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
             if FileManager.default.fileExists(atPath: indexURL.path) {
-                recordings = try JSONDecoder().decode([Recording].self, from: Data(contentsOf: indexURL))
+                let index = try JSONDecoder().decode(RecordingIndex.self, from: Data(contentsOf: indexURL))
+                recordings = index.recordings
+                deletedSpendMicros = index.deletedSpendMicros
             }
             storageAvailable = true
+            recoverFiles()
             recoverRecordings()
-            cleanInterruptedUploads()
         } catch {
             self.error = "无法读取录音资料库。\(error.localizedDescription)"
         }
@@ -98,10 +106,22 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         if changed { persist() }
     }
 
-    private func cleanInterruptedUploads() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("upload-") && file.pathExtension == "multipart" {
-            try? FileManager.default.removeItem(at: file)
+    private func recoverFiles() {
+        let files = FileManager.default
+        let entries = (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let recordingIDs = Set(recordings.map(\.id))
+        for file in entries {
+            if file.lastPathComponent.hasPrefix("upload-"), file.pathExtension == "multipart" {
+                try? files.removeItem(at: file)
+            } else if file.pathExtension == "deleting" {
+                let audio = file.deletingPathExtension()
+                guard audio.pathExtension == "m4a", let id = UUID(uuidString: audio.deletingPathExtension().lastPathComponent) else { continue }
+                if recordingIDs.contains(id), !files.fileExists(atPath: audio.path) {
+                    do { try files.moveItem(at: file, to: audio) } catch { self.error = error.localizedDescription }
+                } else {
+                    try? files.removeItem(at: file)
+                }
+            }
         }
     }
 
@@ -109,8 +129,9 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         folder.appending(path: id.uuidString + ".m4a")
     }
 
-    private func writeIndex() throws {
-        try JSONEncoder().encode(recordings).write(to: indexURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    private func writeIndex(_ index: RecordingIndex? = nil) throws {
+        try JSONEncoder().encode(index ?? recordingIndex)
+            .write(to: indexURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func persist() {
@@ -226,6 +247,36 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         guard !name.isEmpty, let index = recordings.firstIndex(where: { $0.id == id }) else { return }
         recordings[index].title = name
         persist()
+    }
+
+    func deleteRecording(_ id: UUID) {
+        guard let index = recordings.firstIndex(where: { $0.id == id }), !recordings[index].isCapturing else { return }
+        do { try removeRecording(at: index) } catch {
+            self.error = "无法删除录音。\(error.localizedDescription)"
+        }
+    }
+
+    private func removeRecording(at index: Int) throws {
+        let files = FileManager.default
+        var updatedIndex = recordingIndex
+        let recording = updatedIndex.removeRecording(at: index)
+        let audio = audioURL(recording.id)
+        let staged = audio.appendingPathExtension("deleting")
+
+        // Keep the audio recoverable until the index has been written.
+        if files.fileExists(atPath: audio.path) { try files.moveItem(at: audio, to: staged) }
+        do {
+            try writeIndex(updatedIndex)
+        } catch {
+            if files.fileExists(atPath: staged.path) { try files.moveItem(at: staged, to: audio) }
+            throw error
+        }
+
+        deletedSpendMicros = updatedIndex.deletedSpendMicros
+        recordings = updatedIndex.recordings
+        if playbackID == recording.id { stopPlayback() }
+        for run in recording.runs { processing.cancel(id: run.id) }
+        try? files.removeItem(at: staged)
     }
 
     func togglePlayback(_ id: UUID) {
@@ -411,7 +462,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
 
     private func saveRun(record id: UUID, run: ProcessingRun, raw: String? = nil, refined: String? = nil) throws {
         guard let index = recordings.firstIndex(where: { $0.id == id }),
-              let runIndex = recordings[index].runs.firstIndex(where: { $0.id == run.id }) else { return }
+              let runIndex = recordings[index].runs.firstIndex(where: { $0.id == run.id }) else { throw CancellationError() }
         let original = recordings[index]
         if let raw { recordings[index].raw = raw }
         if let refined { recordings[index].refined = refined }

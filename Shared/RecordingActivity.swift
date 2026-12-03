@@ -45,7 +45,7 @@ struct SetRecordingPausedIntent: LiveActivityIntent {
             } catch {
                 guard !paused, systemContext.currentMode == .background,
                       systemContext.currentMode.canContinueInForeground else { throw error }
-                try await continueInForeground("打开 Ramble Journey 以继续录音。", alwaysConfirm: false)
+                try await continueInForeground("打开 Ramble 以继续录音。", alwaysConfirm: false)
                 try await library.setRecordingPaused(false, id: id)
             }
         }

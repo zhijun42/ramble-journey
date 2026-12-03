@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>Ramble Journey Recording</string>
+    <string>Ramble Recording</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

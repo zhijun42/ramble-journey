@@ -95,7 +95,7 @@ struct LibraryView: View {
                 }
             }
             .refreshable { library.resumePending() }
-            .navigationTitle("Ramble Journey")
+            .navigationTitle("Ramble")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("设置", systemImage: "slider.horizontal.3") { showSettings = true }
@@ -123,7 +123,7 @@ struct LibraryView: View {
             library.refreshRecordingActivity()
             library.resumePending()
         }
-        .alert("Ramble Journey", isPresented: Binding(
+        .alert("Ramble", isPresented: Binding(
             get: { library.error != nil },
             set: { if !$0 { library.error = nil } }
         )) {

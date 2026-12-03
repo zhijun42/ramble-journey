@@ -163,7 +163,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         requestingMicrophone = true
         defer { requestingMicrophone = false }
         guard await AVAudioApplication.requestRecordPermission() else {
-            error = "请在系统设置中允许 Ramble Journey 使用麦克风。"
+            error = "请在系统设置中允许 Ramble 使用麦克风。"
             return
         }
         stopPlayback()

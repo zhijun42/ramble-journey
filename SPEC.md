@@ -1,4 +1,4 @@
-# Ramble Journey 产品设计与规格
+# Ramble 产品设计与规格
 
 ## 使用场景
 

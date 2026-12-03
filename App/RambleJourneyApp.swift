@@ -59,15 +59,22 @@ struct LibraryView: View {
                         ContentUnavailableView("还没有录音", systemImage: "waveform", description: Text("录音可在锁屏后继续。"))
                     }
                     ForEach(library.recordings) { recording in
+                        let status = recordingIndicator(for: recording)
                         NavigationLink {
                             RecordingView(id: recording.id)
                         } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(status.color)
+                                    .frame(width: 7, height: 7)
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(recording.title).font(.headline).lineLimit(1)
-                                    Text(recordingSubtitle(recording))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                    if let metadata = recordingMetadata(recording) {
+                                        Text(metadata)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                                 Spacer()
                                 Text(durationLabel(recording.isCapturing ? library.elapsed : recording.duration))
@@ -76,6 +83,7 @@ struct LibraryView: View {
                             }
                             .padding(.vertical, 3)
                         }
+                        .accessibilityValue(Text(status.label))
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if !recording.isCapturing {
                                 Button(role: .destructive) { recordingToDelete = recording } label: {
@@ -125,15 +133,21 @@ struct LibraryView: View {
         }
     }
 
-    private func recordingSubtitle(_ recording: Recording) -> String {
-        let status = recording.isCapturing
-            ? (library.isRecordingPaused ? "录音已暂停" : "录音中")
-            : (recording.latest?.statusLabel ?? "已保存在手机")
-        guard let place = recording.place else { return status }
-        let context = recording.title == place.name
-            ? recording.createdAt.formatted(date: .abbreviated, time: .shortened)
-            : place.name
-        return "\(context) · \(status)"
+    private func recordingMetadata(_ recording: Recording) -> String? {
+        if let place = recording.place, recording.title != place.name { return place.name }
+        let timestamp = recording.createdAt.formatted(date: .abbreviated, time: .shortened)
+        return recording.title == timestamp ? nil : timestamp
+    }
+
+    private func recordingIndicator(for recording: Recording) -> (color: Color, label: String) {
+        let neutral = Color.secondary.opacity(0.55)
+        if recording.isCapturing { return (neutral, library.isRecordingPaused ? "录音已暂停" : "录音中") }
+
+        switch recording.latest?.status {
+        case .ready: return (.green, "文稿已就绪")
+        case .failed, .uploadFailed: return (.red, "处理失败")
+        default: return (neutral, recording.latest?.status.label ?? "已保存在手机")
+        }
     }
 
     private var capturePanel: some View {

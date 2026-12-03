@@ -3,14 +3,27 @@ import UIKit
 
 @main
 struct RambleJourneyApp: App {
+    @UIApplicationDelegateAdaptor(RecordingAppDelegate.self) private var appDelegate
     @StateObject private var library = RecordingLibrary.shared
 
     var body: some Scene {
         WindowGroup {
             LibraryView()
                 .environmentObject(library)
-                .tint(Color(red: 0.07, green: 0.46, blue: 0.41))
+                .tint(RecordingAppearance.accent)
         }
+    }
+}
+
+@MainActor
+private final class RecordingAppDelegate: NSObject, UIApplicationDelegate {
+    func applicationWillTerminate(_ application: UIApplication) {
+        Task { await RecordingLibrary.shared.endRecordingActivityOnTermination() }
+    }
+
+    func application(_ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
+        guard application.applicationState == .background, application.openSessions.isSubset(of: sessions) else { return }
+        Task { await RecordingLibrary.shared.stopRecording() }
     }
 }
 
@@ -52,7 +65,7 @@ struct LibraryView: View {
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(recording.title).font(.headline).lineLimit(1)
-                                    Text(recording.isCapturing ? "录音中" : recording.latest?.statusLabel ?? "已保存在手机")
+                                    Text(recordingSubtitle(recording))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -98,6 +111,7 @@ struct LibraryView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            library.refreshRecordingActivity()
             library.resumePending()
         }
         .alert("Ramble Journey", isPresented: Binding(
@@ -110,54 +124,113 @@ struct LibraryView: View {
         }
     }
 
+    private func recordingSubtitle(_ recording: Recording) -> String {
+        recording.isCapturing
+            ? (library.isRecordingPaused ? "录音已暂停" : "录音中")
+            : (recording.latest?.statusLabel ?? "已保存在手机")
+    }
+
     private var capturePanel: some View {
+        Group {
+            if let recordingID = library.capturing {
+                ActiveRecordingPanel(id: recordingID)
+            } else {
+                Button {
+                    Task { await library.startRecording() }
+                } label: {
+                    Label("开始录音", systemImage: "mic.fill")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(RecordingAppearance.accent, in: .rect(cornerRadius: 16))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 8)
+    }
+}
+
+private struct ActiveRecordingPanel: View {
+    @EnvironmentObject private var library: RecordingLibrary
+    @State private var confirmDiscard = false
+    let id: UUID
+
+    var body: some View {
+        let paused = library.isRecordingPaused
         VStack(alignment: .leading, spacing: 14) {
-            if library.capturing != nil {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(durationLabel(library.elapsed))
-                        .font(.system(.title2, design: .monospaced, weight: .semibold))
-                    Spacer()
-                    if !library.inputName.isEmpty {
-                        Label(library.inputName, systemImage: "mic.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.75))
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    RecordingStatusLabel(isPaused: paused).font(.subheadline.weight(.semibold))
+                    if !paused, !library.inputName.isEmpty {
+                        Text(library.inputName)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.72))
                             .lineLimit(1)
                     }
                 }
-                LevelBars(levels: library.levels, color: .orange, spacing: 2)
-                    .frame(height: 63)
+                Spacer(minLength: 0)
+                Text(durationLabel(library.elapsed))
+                    .font(.system(.title2, design: .monospaced, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
             }
-            Button {
-                if library.capturing == nil {
-                    Task { await library.startRecording() }
-                } else {
-                    library.stopRecording()
+            LevelBars(levels: library.levels)
+                .frame(height: 48)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.055), in: .rect(cornerRadius: 12))
+            HStack(spacing: 10) {
+                Button {
+                    Task {
+                        do { try await library.setRecordingPaused(!paused, id: id) }
+                        catch { library.error = error.localizedDescription }
+                    }
+                } label: {
+                    controlLabel(paused ? "继续" : "暂停", symbol: paused ? "play.fill" : "pause.fill",
+                                 color: RecordingAppearance.mint)
                 }
-            } label: {
-                Label(library.capturing == nil ? "开始录音" : "结束并保存",
-                      systemImage: library.capturing == nil ? "mic.fill" : "stop.fill")
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                Button {
+                    Task { await library.stopRecording(id: id) }
+                } label: {
+                    controlLabel("完成", symbol: "stop.fill", color: RecordingAppearance.amber)
+                }
+                Button("取消") { confirmDiscard = true }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
+                    .accessibilityLabel("取消录音")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(library.capturing == nil ? Color(red: 0.07, green: 0.46, blue: 0.41) : Color(red: 0.76, green: 0.31, blue: 0.12))
+            .buttonStyle(.plain)
         }
-        .foregroundStyle(.white)
-        .padding(library.capturing == nil ? 5 : 16)
-        .background {
-            if library.capturing != nil {
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(Color(red: 0.11, green: 0.17, blue: 0.17))
+        .padding(16)
+        .background(RecordingAppearance.panel, in: .rect(cornerRadius: 24))
+        .confirmationDialog("丢弃这段录音？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("丢弃录音", role: .destructive) {
+                Task { await library.stopRecording(id: id, discard: true) }
             }
+            Button("保留录音", role: .cancel) {}
         }
+    }
+
+    private func controlLabel(_ title: LocalizedStringKey, symbol: String, color: Color) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(RecordingAppearance.panel)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(color, in: .rect(cornerRadius: 12))
     }
 }
 
 private struct RecordingView: View {
     @EnvironmentObject private var library: RecordingLibrary
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showRaw = false
-    @State private var askForTitle = false
     @State private var title = ""
+    @State private var syncedTitle = ""
+    @FocusState private var editingTitle: Bool
     @State private var copied = false
     @State private var confirmUncertainRetry = false
     let id: UUID
@@ -166,14 +239,20 @@ private struct RecordingView: View {
         if let item = library.recordings.first(where: { $0.id == id }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(item.title).font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    if item.duration > 0 {
+                    TextField("录音标题", text: $title, axis: .vertical)
+                        .font(.largeTitle.bold())
+                        .textFieldStyle(.plain)
+                        .focused($editingTitle)
+                        .submitLabel(.done)
+                        .onSubmit { editingTitle = false }
+                    if item.isCapturing, library.capturing == id {
+                        ActiveRecordingPanel(id: id)
+                    } else if item.duration > 0 {
                         playback(item)
                         transcript(item)
                         spending(item)
                     } else {
-                        Text(item.isCapturing ? "录音中" : "没有可播放的音频")
+                        Text("没有可播放的音频")
                             .foregroundStyle(.secondary)
                         if let error = item.latest?.displayError {
                             Text(error).font(.footnote).foregroundStyle(.secondary)
@@ -186,19 +265,44 @@ private struct RecordingView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button("修改标题", systemImage: "square.and.pencil") { title = item.title; askForTitle = true }
+                if editingTitle {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("完成") { editingTitle = false }
+                    }
+                }
             }
-            .alert("修改标题", isPresented: $askForTitle) {
-                TextField("录音标题", text: $title)
-                Button("取消", role: .cancel) {}
-                Button("保存") { library.rename(id, title) }
+            .onChange(of: item.title, initial: true) { _, savedTitle in
+                if !editingTitle {
+                    syncedTitle = savedTitle
+                    title = savedTitle
+                }
+            }
+            .onChange(of: editingTitle) { _, focused in
+                if !focused { saveTitle() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { saveTitle() }
             }
             .confirmationDialog("确认重试", isPresented: $confirmUncertainRetry, titleVisibility: .visible) {
                 Button("重试该步骤") { library.resumeProcessing(id, allowUncertainRetry: true) }
             } message: {
                 Text("百炼可能已经接收了上次请求。重试可能产生额外费用。")
             }
-            .onDisappear { if library.playing == id { library.stopPlayback() } }
+            .onDisappear {
+                saveTitle()
+                if library.playing == id { library.stopPlayback() }
+            }
+        }
+    }
+
+    private func saveTitle() {
+        let savedTitle = title == syncedTitle
+            ? library.recordings.first(where: { $0.id == id })?.title
+            : library.rename(id, title)
+        if let savedTitle {
+            syncedTitle = savedTitle
+            title = savedTitle
         }
     }
 

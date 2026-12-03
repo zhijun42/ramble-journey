@@ -22,8 +22,9 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
 
     @Published private(set) var recordings: [Recording] = []
     @Published private(set) var capturing: UUID?
+    @Published private(set) var isRecordingPaused = false
     @Published private(set) var elapsed: TimeInterval = 0
-    @Published private(set) var levels = Array(repeating: 0.04, count: 44)
+    @Published private(set) var levels = Array(repeating: 0.0, count: 44)
     @Published private(set) var inputName = ""
     @Published private(set) var playing: UUID?
     @Published private(set) var playhead: TimeInterval = 0
@@ -47,6 +48,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     private var playbackID: UUID?
     private var timer: Timer?
     private var activity: Activity<RecordingActivity>?
+    private var activityUpdate: Task<Void, Never>?
     private var lastIslandUpdate: TimeInterval = 0
     private var requestingMicrophone = false
     private var interruption: NSObjectProtocol?
@@ -74,8 +76,11 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
             Task { @MainActor in
-                if self?.capturing != nil { self?.stopRecording() }
-                self?.pausePlayback()
+                guard let self else { return }
+                if !self.isRecordingPaused {
+                    await self.stopRecording()
+                }
+                self.pausePlayback()
             }
         }
         let previousActivities = Activity<RecordingActivity>.activities
@@ -171,12 +176,13 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             guard next.record() else { throw AudioError.record }
             recorder = next
             capturing = item.id
+            isRecordingPaused = false
             elapsed = 0
             inputName = session.currentRoute.inputs.first?.portName ?? ""
-            levels = Array(repeating: 0.04, count: 44)
+            levels = Array(repeating: 0, count: levels.count)
             lastIslandUpdate = 0
-            activity = try? Activity.request(attributes: RecordingActivity(startedAt: Date()),
-                                             content: ActivityContent(state: .init(levels: Array(repeating: 0.04, count: 5)), staleDate: nil))
+            let attributes = RecordingActivity(startedAt: Date(), recordingID: item.id)
+            activity = try? Activity.request(attributes: attributes, content: liveRecordingContent)
             startTimer()
         } catch {
             recordings.removeAll { $0.id == item.id }
@@ -187,30 +193,67 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         }
     }
 
-    func stopRecording() {
-        guard let id = capturing, let recorder, let index = recordings.firstIndex(where: { $0.id == id }) else { return }
-        let seconds = max(elapsed, recorder.currentTime)
+    func setRecordingPaused(_ paused: Bool, id: UUID) async throws {
+        guard capturing == id, let recorder, isRecordingPaused != paused else { return }
+        let session = AVAudioSession.sharedInstance()
+        if paused {
+            elapsed = max(elapsed, recorder.currentTime)
+            recorder.pause()
+            isRecordingPaused = true
+            timer?.invalidate()
+            levels = Array(repeating: 0, count: levels.count)
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        } else {
+            try session.setActive(true)
+            guard recorder.record() else {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                throw AudioError.resume
+            }
+            isRecordingPaused = false
+            inputName = session.currentRoute.inputs.first?.portName ?? ""
+            lastIslandUpdate = elapsed
+            startTimer()
+        }
+        await queueActivityUpdate()?.value
+    }
+
+    func stopRecording(id expectedID: UUID? = nil, discard: Bool = false) async {
+        guard let id = capturing, expectedID == nil || expectedID == id,
+              let recorder, let index = recordings.firstIndex(where: { $0.id == id }) else { return }
+        let seconds = isRecordingPaused ? elapsed : max(elapsed, recorder.currentTime)
         capturing = nil
+        isRecordingPaused = false
         self.recorder = nil
         recorder.stop()
-        recordings[index].duration = max(seconds, (try? AVAudioPlayer(contentsOf: audioURL(id)).duration) ?? 0)
+        recordings[index].duration = (try? AVAudioPlayer(contentsOf: audioURL(id)).duration) ?? seconds
         recordings[index].isCapturing = false
-        persist()
         timer?.invalidate()
-        if let activity {
-            self.activity = nil
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
-        }
+        let completedActivity = activity
+        let pendingUpdate = activityUpdate
+        activity = nil
+        activityUpdate = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if DashScopeCredential.apiKey != nil, recordings[index].duration > 0 {
-            beginProcessing(id)
+        if discard {
+            do {
+                try removeRecording(at: index)
+            } catch {
+                persist()
+                self.error = "录音已停止，但无法丢弃。\(error.localizedDescription)"
+            }
+        } else {
+            persist()
+            if DashScopeCredential.apiKey != nil, recordings[index].duration > 0 {
+                beginProcessing(id)
+            }
         }
+        await pendingUpdate?.value
+        await completedActivity?.end(nil, dismissalPolicy: .immediate)
     }
 
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
         Task { @MainActor in
-            guard self.recorder === recorder else { return }
-            self.stopRecording()
+            guard self.recorder === recorder, !self.isRecordingPaused else { return }
+            await self.stopRecording()
             if !flag { self.error = "录音意外结束，已保留可读取的部分。" }
         }
     }
@@ -225,28 +268,67 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     }
 
     private func tick() {
-        if let recorder {
-            elapsed = recorder.currentTime
+        if let recorder, !isRecordingPaused {
+            elapsed = max(elapsed, recorder.currentTime)
             inputName = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? ""
             recorder.updateMeters()
             let level = (Double(recorder.averagePower(forChannel: 0)) + 55) / 55
-            levels = Array(levels.dropFirst()) + [min(1, max(0.035, level))]
-            if elapsed - lastIslandUpdate >= 1.5, let activity {
+            levels = Array(levels.dropFirst()) + [min(1, max(0, level))]
+            if elapsed - lastIslandUpdate >= 1.5 {
                 lastIslandUpdate = elapsed
-                let samples = Array(levels.suffix(20))
-                let peaks = stride(from: 0, to: samples.count, by: 4).map { samples[$0..<($0 + 4)].max() ?? 0 }
-                Task { await activity.update(ActivityContent(state: .init(levels: peaks), staleDate: nil)) }
+                queueActivityUpdate()
             }
         } else if let player, player.isPlaying {
             playhead = player.currentTime
         }
     }
 
-    func rename(_ id: UUID, _ name: String) {
+    @discardableResult
+    private func queueActivityUpdate() -> Task<Void, Never>? {
+        guard let activity else { return nil }
+        let pending = activityUpdate
+        let content = liveRecordingContent
+        let update = Task {
+            // An older waveform update must not overwrite a pause or resume.
+            await pending?.value
+            await activity.update(content)
+        }
+        activityUpdate = update
+        return update
+    }
+
+    func refreshRecordingActivity() {
+        queueActivityUpdate()
+    }
+
+    func endRecordingActivityOnTermination() async {
+        await activity?.end(nil, dismissalPolicy: .immediate)
+    }
+
+    private var liveRecordingContent: ActivityContent<RecordingActivity.ContentState> {
+        let peaks = stride(from: 0, to: levels.count, by: 2).map { index in
+            levels[index..<min(index + 2, levels.count)].max() ?? 0
+        }
+        let now = Date()
+        let clock = RecordingActivity.ContentState.Clock(elapsed: elapsed, sampledAt: now, isPaused: isRecordingPaused)
+        return ActivityContent(state: .init(levels: peaks, clock: clock),
+                               staleDate: now.addingTimeInterval(isRecordingPaused ? 60 : 30))
+    }
+
+    func rename(_ id: UUID, _ name: String) -> String? {
+        guard let index = recordings.firstIndex(where: { $0.id == id }) else { return nil }
+        let original = recordings[index]
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let index = recordings.firstIndex(where: { $0.id == id }) else { return }
+        guard !name.isEmpty, name != original.title else { return original.title }
         recordings[index].title = name
-        persist()
+        do {
+            try writeIndex()
+            return name
+        } catch {
+            recordings[index] = original
+            self.error = error.localizedDescription
+            return original.title
+        }
     }
 
     func deleteRecording(_ id: UUID) {
@@ -477,11 +559,12 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
 }
 
 private enum AudioError: LocalizedError {
-    case record, play
+    case record, resume, play
 
     var errorDescription: String? {
         switch self {
         case .record: "麦克风未能开始录制。"
+        case .resume: "麦克风未能继续录制。"
         case .play: "无法播放这段录音。"
         }
     }

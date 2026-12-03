@@ -270,6 +270,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.ramblejourney.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) RAMBLE_APP";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
@@ -285,6 +286,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.ramblejourney.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) RAMBLE_APP";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;

@@ -143,10 +143,3 @@ func formattedSpend(micros: Int) -> String {
     let amount = Double(micros) / 1_000_000
     return amount.formatted(.currency(code: "CNY").precision(.fractionLength(2...4)))
 }
-
-func durationLabel(_ duration: TimeInterval) -> String {
-    let total = Int(max(0, duration))
-    let minutes = total / 60
-    if minutes >= 60 { return String(format: "%d:%02d:%02d", minutes / 60, minutes % 60, total % 60) }
-    return String(format: "%02d:%02d", minutes, total % 60)
-}

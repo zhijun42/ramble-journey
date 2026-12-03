@@ -31,6 +31,54 @@ struct RecordingIndex: Codable {
     }
 }
 
+struct RecordingPlace: Codable, Equatable {
+    struct Coordinate: Codable, Equatable {
+        let latitude: Double
+        let longitude: Double
+
+        var isValid: Bool { (-90...90).contains(latitude) && (-180...180).contains(longitude) }
+    }
+
+    let name: String
+    let address: String?
+    var coordinate: Coordinate?
+    var mapPlaceID: String?
+
+    var displayAddress: String {
+        let address = address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return address.isEmpty ? name : address
+    }
+
+    var mapsURL: URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "maps.apple.com"
+
+        let placeID = mapPlaceID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let address = address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !placeID.isEmpty {
+            components.path = "/place"
+            components.queryItems = [URLQueryItem(name: "place-id", value: placeID)]
+        } else if !address.isEmpty {
+            components.path = "/place"
+            components.queryItems = [URLQueryItem(name: "address", value: address)]
+        } else if let coordinate, coordinate.isValid {
+            components.path = "/place"
+            components.queryItems = [
+                URLQueryItem(name: "coordinate", value: "\(coordinate.latitude),\(coordinate.longitude)"),
+                URLQueryItem(name: "name", value: name),
+            ]
+        } else {
+            let query = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else { return nil }
+            components.path = "/search"
+            components.queryItems = [URLQueryItem(name: "query", value: query)]
+        }
+
+        return components.url
+    }
+}
+
 struct Recording: Codable, Identifiable {
     let id: UUID
     let createdAt: Date
@@ -40,6 +88,8 @@ struct Recording: Codable, Identifiable {
     var raw: String?
     var refined: String?
     var runs: [ProcessingRun] = []
+    var place: RecordingPlace?
+    var hasCustomTitle: Bool?
 
     var latest: ProcessingRun? { runs.last }
     var knownSpendMicros: Int { charges.compactMap(\.micros).reduce(0, +) }

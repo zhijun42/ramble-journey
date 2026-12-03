@@ -1,6 +1,7 @@
 import ActivityKit
 import AVFAudio
 import BackgroundTasks
+import CoreLocation
 import SwiftUI
 
 enum EditingPreferences {
@@ -18,7 +19,14 @@ enum EditingPreferences {
 
 @MainActor
 final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate, AVAudioRecorderDelegate {
+    private struct PlacePrefetch {
+        let lookup: RecordingLocationLookup
+        let startedAt: Date
+        var waitingRecordings: Set<UUID> = []
+    }
+
     static let shared = RecordingLibrary()
+    private static let pendingPlaceTitle = "正在获取地点…"
 
     @Published private(set) var recordings: [Recording] = []
     @Published private(set) var capturing: UUID?
@@ -43,6 +51,9 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     private var recordingIndex: RecordingIndex {
         RecordingIndex(recordings: recordings, deletedSpendMicros: deletedSpendMicros)
     }
+    private var locationLookups: [UUID: RecordingLocationLookup] = [:]
+    private var placePrefetch: PlacePrefetch?
+    private var recentPlace: ResolvedRecordingPlace?
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
     private var playbackID: UUID?
@@ -92,6 +103,10 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
     private func recoverRecordings() {
         var changed = false
         for index in recordings.indices {
+            if recordings[index].title == Self.pendingPlaceTitle, recordings[index].hasCustomTitle != true {
+                recordings[index].title = Self.timestampTitle(recordings[index].createdAt)
+                changed = true
+            }
             if recordings[index].isCapturing {
                 let url = audioURL(recordings[index].id)
                 recordings[index].duration = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
@@ -153,7 +168,12 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         }
         stopPlayback()
         let now = Date()
-        let item = Recording(id: UUID(), createdAt: now, title: now.formatted(date: .abbreviated, time: .shortened))
+        let authorization = RecordingLocationLookup.authorizationStatus
+        let hasPermission = authorization == .authorizedWhenInUse || authorization == .authorizedAlways
+        let canLookUpPlace = hasPermission || authorization == .notDetermined
+        let cached = hasPermission ? freshPlace(at: now) : nil
+        let title = cached?.place.name ?? (canLookUpPlace ? Self.pendingPlaceTitle : Self.timestampTitle(now))
+        let item = Recording(id: UUID(), createdAt: now, title: title, place: cached?.place)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
@@ -184,6 +204,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             let attributes = RecordingActivity(startedAt: Date(), recordingID: item.id)
             activity = try? Activity.request(attributes: attributes, content: liveRecordingContent)
             startTimer()
+            if canLookUpPlace { lookUpPlace(for: item, cached: cached) }
         } catch {
             recordings.removeAll { $0.id == item.id }
             persist()
@@ -191,6 +212,84 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             self.error = error.localizedDescription
         }
+    }
+
+    func prefetchRecordingPlace() {
+        let now = Date()
+        let authorization = RecordingLocationLookup.authorizationStatus
+        guard authorization == .authorizedWhenInUse || authorization == .authorizedAlways else {
+            recentPlace = nil
+            return
+        }
+        guard capturing == nil, placePrefetch == nil, freshPlace(at: now) == nil else { return }
+
+        let lookup = RecordingLocationLookup(startedAt: now, allowsAuthorizationRequest: false) { [weak self] sample in
+            self?.finishPlacePrefetch(sample)
+        }
+        placePrefetch = PlacePrefetch(lookup: lookup, startedAt: now)
+        lookup.start()
+    }
+
+    private func finishPlacePrefetch(_ sample: ResolvedRecordingPlace?) {
+        let waiting = placePrefetch?.waitingRecordings ?? []
+        placePrefetch = nil
+        if let sample { rememberPlace(sample) }
+        for id in waiting {
+            guard let recording = recordings.first(where: { $0.id == id }) else { continue }
+            if let sample, sample.matchesRecordingStart(recording.createdAt) {
+                updatePlace(sample, for: id)
+            } else {
+                lookUpPlace(for: recording, cached: nil)
+            }
+        }
+    }
+
+    private func freshPlace(at date: Date) -> ResolvedRecordingPlace? {
+        guard let recentPlace, recentPlace.isFresh(at: date) else { return nil }
+        return recentPlace
+    }
+
+    private func rememberPlace(_ sample: ResolvedRecordingPlace) {
+        if let recentPlace, recentPlace.location.timestamp > sample.location.timestamp { return }
+        recentPlace = sample
+    }
+
+    private static func timestampTitle(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func lookUpPlace(for recording: Recording, cached: ResolvedRecordingPlace?) {
+        let id = recording.id
+        if cached == nil, let startedAt = placePrefetch?.startedAt,
+           (0...5).contains(recording.createdAt.timeIntervalSince(startedAt)) {
+            placePrefetch?.waitingRecordings.insert(id)
+            return
+        }
+        let lookup = RecordingLocationLookup(startedAt: recording.createdAt, cached: cached) { [weak self] sample in
+            guard let self else { return }
+            self.locationLookups[id] = nil
+            self.updatePlace(sample, for: id)
+        }
+        locationLookups[id] = lookup
+        lookup.start()
+    }
+
+    private func updatePlace(_ sample: ResolvedRecordingPlace?, for id: UUID) {
+        guard let index = recordings.firstIndex(where: { $0.id == id }) else { return }
+        let original = recordings[index]
+        if let sample {
+            rememberPlace(sample)
+            recordings[index].place = sample.place
+            if original.hasCustomTitle != true { recordings[index].title = sample.place.name }
+        } else if original.title == Self.pendingPlaceTitle, original.hasCustomTitle != true {
+            recordings[index].title = Self.timestampTitle(original.createdAt)
+        }
+        do { try writeIndex() } catch { recordings[index] = original }
+    }
+
+    private func cancelLocationLookup(for id: UUID) {
+        placePrefetch?.waitingRecordings.remove(id)
+        locationLookups.removeValue(forKey: id)?.cancel()
     }
 
     func setRecordingPaused(_ paused: Bool, id: UUID) async throws {
@@ -234,9 +333,13 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         activityUpdate = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if discard {
+            cancelLocationLookup(for: id)
             do {
                 try removeRecording(at: index)
             } catch {
+                if recordings[index].title == Self.pendingPlaceTitle, recordings[index].hasCustomTitle != true {
+                    recordings[index].title = Self.timestampTitle(recordings[index].createdAt)
+                }
                 persist()
                 self.error = "录音已停止，但无法丢弃。\(error.localizedDescription)"
             }
@@ -321,6 +424,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != original.title else { return original.title }
         recordings[index].title = name
+        recordings[index].hasCustomTitle = true
         do {
             try writeIndex()
             return name
@@ -357,6 +461,7 @@ final class RecordingLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate,
         deletedSpendMicros = updatedIndex.deletedSpendMicros
         recordings = updatedIndex.recordings
         if playbackID == recording.id { stopPlayback() }
+        cancelLocationLookup(for: recording.id)
         for run in recording.runs { processing.cancel(id: run.id) }
         try? files.removeItem(at: staged)
     }

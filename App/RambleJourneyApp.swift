@@ -111,6 +111,7 @@ struct LibraryView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            library.prefetchRecordingPlace()
             library.refreshRecordingActivity()
             library.resumePending()
         }
@@ -125,9 +126,14 @@ struct LibraryView: View {
     }
 
     private func recordingSubtitle(_ recording: Recording) -> String {
-        recording.isCapturing
+        let status = recording.isCapturing
             ? (library.isRecordingPaused ? "录音已暂停" : "录音中")
             : (recording.latest?.statusLabel ?? "已保存在手机")
+        guard let place = recording.place else { return status }
+        let context = recording.title == place.name
+            ? recording.createdAt.formatted(date: .abbreviated, time: .shortened)
+            : place.name
+        return "\(context) · \(status)"
     }
 
     private var capturePanel: some View {
@@ -239,12 +245,24 @@ private struct RecordingView: View {
         if let item = library.recordings.first(where: { $0.id == id }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    TextField("录音标题", text: $title, axis: .vertical)
-                        .font(.largeTitle.bold())
-                        .textFieldStyle(.plain)
-                        .focused($editingTitle)
-                        .submitLabel(.done)
-                        .onSubmit { editingTitle = false }
+                    VStack(alignment: .leading, spacing: 6) {
+                        TextField("录音标题", text: $title, axis: .vertical)
+                            .font(.largeTitle.bold())
+                            .textFieldStyle(.plain)
+                            .focused($editingTitle)
+                            .submitLabel(.done)
+                            .onSubmit { editingTitle = false }
+                        if let place = item.place, let mapsURL = place.mapsURL {
+                            let address = place.displayAddress
+                            Link(destination: mapsURL) {
+                                Label(address == item.title ? "在地图中查看" : address, systemImage: "arrow.up.right")
+                                    .font(.subheadline)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(minHeight: 44, alignment: .leading)
+                            }
+                            .accessibilityHint("在 Apple 地图中打开")
+                        }
+                    }
                     if item.isCapturing, library.capturing == id {
                         ActiveRecordingPanel(id: id)
                     } else if item.duration > 0 {

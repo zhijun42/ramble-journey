@@ -143,6 +143,7 @@ final class DirectPipelineTests: XCTestCase {
         XCTAssertEqual(recording.latest?.status, .ready)
         XCTAssertEqual(recording.charges.first?.micros, 2200)
         XCTAssertNil(recording.latest?.checkpoint)
+        XCTAssertNil(recording.place)
     }
 
     @MainActor
@@ -174,12 +175,14 @@ final class DirectPipelineTests: XCTestCase {
         var run = makeRun()
         run.charges = [Charge(model: DashScope.asrModel, micros: 11_200), Charge(model: DashScope.editModel, micros: nil)]
         let removed = Recording(id: UUID(), createdAt: .now, title: "待删除", isCapturing: false, runs: [run])
-        let kept = Recording(id: UUID(), createdAt: .now, title: "保留", isCapturing: false)
+        let kept = Recording(id: UUID(), createdAt: .now, title: "保留", isCapturing: false,
+                             place: RecordingPlace(name: "五角场", address: "上海市杨浦区五角场"))
         var index = RecordingIndex(recordings: [removed, kept])
         XCTAssertEqual(index.removeRecording(at: 0).id, removed.id)
 
         let reloaded = try JSONDecoder().decode(RecordingIndex.self, from: JSONEncoder().encode(index))
         XCTAssertEqual(reloaded.recordings.map(\.id), [kept.id])
+        XCTAssertEqual(reloaded.recordings.first?.place, kept.place)
         XCTAssertEqual(reloaded.knownSpendMicros, 11_200)
     }
 

@@ -55,7 +55,7 @@ function request(run, env, { upload = false, refineOnly = false, prompt = '按�
   return new Request(origin + '/v1/recordings/' + id + '/runs/' + run, options);
 }
 
-function provider(env, { finishReason = 'stop' } = {}) {
+function provider(env, { finishReason = 'stop', speechFields = { content_duration_in_milliseconds: 900_000 } } = {}) {
   const calls = [];
   return {
     calls,
@@ -83,7 +83,7 @@ function provider(env, { finishReason = 'stop' } = {}) {
         task_status: 'SUCCEEDED', results: [{ subtask_status: 'SUCCEEDED', transcription_url: 'https://result.example/result.json' }]
       } });
       if (path === '/result.json') return Response.json({
-        transcripts: [{ text: '林睿说他今天要出门。', content_duration_in_milliseconds: 900_000 }],
+        transcripts: [{ text: '林睿说他今天要出门。', ...speechFields }],
         properties: { original_duration_in_milliseconds: 1_200_000 }
       });
       const call = JSON.parse(options.body);
@@ -142,6 +142,25 @@ test('a missing prompt produces only the raw transcript', async () => {
   assert(result.raw);
   assert.equal(result.refined, null);
   assert.deepEqual(result.charges.map(item => item.model), ['fun-asr']);
+});
+
+test('Fun-ASR charges only reported speech, including a reported zero', async () => {
+  const cases = [
+    [{ content_duration: 900_000 }, 198_000],
+    [{ content_duration_in_milliseconds: 0 }, 0],
+    [{}, null],
+    [{ content_duration_in_milliseconds: 'invalid', content_duration: -1 }, null],
+  ];
+  for (const [speechFields, expectedMicros] of cases) {
+    const { env, jobs } = fakeEnvironment();
+    const mock = provider(env, { speechFields });
+    await handleRequest(request(first, env, { upload: true, prompt: '' }), env);
+    await processRecording(jobs.get(first), env, step, mock.fetch);
+    const result = await (await handleRequest(request(first, env), env)).json();
+    assert.equal(result.status, 'ready');
+    assert(result.raw);
+    assert.equal(result.charges[0].micros, expectedMicros);
+  }
 });
 
 test('an incomplete model response records its measured spend and retains the raw draft', async () => {

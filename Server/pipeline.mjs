@@ -182,11 +182,12 @@ async function transcribe(params, env, step, fetcher) {
     const result = status.output?.results?.[0];
     if (status.output?.task_status === 'SUCCEEDED' && result?.subtask_status === 'SUCCEEDED' && result.transcription_url) {
       return step.do('load ASR result', async () => {
-        const { transcripts, properties } = await fetchJSON(fetcher, result.transcription_url);
+        const { transcripts } = await fetchJSON(fetcher, result.transcription_url);
         const channel = transcripts?.[0];
         const text = channel?.text?.trim() || (channel?.sentences ?? []).map(sentence => sentence.text).join('').trim();
-        const milliseconds = channel?.content_duration_in_milliseconds ?? properties?.original_duration_in_milliseconds;
-        const charge = Number.isFinite(milliseconds) && milliseconds >= 0
+        const milliseconds = [channel?.content_duration_in_milliseconds, channel?.content_duration]
+          .find(value => Number.isSafeInteger(value) && value >= 0 && value <= 43_200_000);
+        const charge = milliseconds !== undefined
           ? { model: ASR_MODEL, milliseconds, micros: Math.round(milliseconds * 0.22) }
           : { model: ASR_MODEL, micros: null };
         return { text, charge };

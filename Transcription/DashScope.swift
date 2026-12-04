@@ -120,8 +120,7 @@ struct DashScope: TranscriptionProvider {
             }
             let resultFile: ResultFile = try await call(URLRequest(url: url))
             let channel = resultFile.transcripts.first
-            let spoken = channel?.content_duration_in_milliseconds ?? resultFile.properties?.original_duration_in_milliseconds
-            let micros = try Self.audioCost(spoken)
+            let micros = channel?.speechMilliseconds.map { Int((Double($0) * 0.22).rounded()) }
             let sentenceText = channel?.sentences?.compactMap(\.text).joined() ?? ""
             let fullText = channel?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let text = fullText.isEmpty ? sentenceText : fullText
@@ -182,12 +181,6 @@ struct DashScope: TranscriptionProvider {
               url.scheme == "https", url.user == nil, url.password == nil,
               url.host?.lowercased().hasSuffix(".aliyuncs.com") == true else { return nil }
         return url
-    }
-
-    private static func audioCost(_ milliseconds: Int?) throws -> Int? {
-        guard let milliseconds else { return nil }
-        guard (0...43_200_000).contains(milliseconds) else { throw DashScopeError.invalidResponse }
-        return Int((Double(milliseconds) * 0.22).rounded())
     }
 }
 
@@ -280,14 +273,26 @@ private struct TaskReply: Decodable {
 }
 
 private struct ResultFile: Decodable {
-    struct Properties: Decodable { let original_duration_in_milliseconds: Int? }
     struct Transcript: Decodable {
         struct Sentence: Decodable { let text: String? }
         let text: String?
-        let content_duration_in_milliseconds: Int?
         let sentences: [Sentence]?
+        let speechMilliseconds: Int?
+
+        private enum CodingKeys: String, CodingKey {
+            case text, sentences, content_duration_in_milliseconds, content_duration
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            text = try fields.decodeIfPresent(String.self, forKey: .text)
+            sentences = try fields.decodeIfPresent([Sentence].self, forKey: .sentences)
+            // The Fun-ASR field reference and response example use different names for the speech duration.
+            speechMilliseconds = [.content_duration_in_milliseconds, .content_duration]
+                .compactMap { try? fields.decode(Int.self, forKey: $0) }
+                .first { (0...43_200_000).contains($0) }
+        }
     }
-    let properties: Properties?
     let transcripts: [Transcript]
 }
 

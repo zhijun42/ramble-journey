@@ -84,6 +84,41 @@ final class DashScopeHTTPTests: XCTestCase {
         XCTAssertEqual(edit.text, "精修稿")
         XCTAssertEqual(edit.charge.micros, 2960)
     }
+
+    func testASRBillsOnlyReportedSpeechAndPreservesTheTranscriptWhenUsageIsMissing() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubHTTP.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); StubHTTP.stub = nil }
+        let api = DashScope(apiKey: "test-key", session: session)
+        let cases: [(speechFields: String, micros: Int?)] = [
+            (#","content_duration":900000"#, 198_000),
+            (#","content_duration_in_milliseconds":0"#, 0),
+            ("", nil),
+            (#","content_duration_in_milliseconds":"invalid","content_duration":-1"#, nil),
+        ]
+
+        for (speechFields, expectedMicros) in cases {
+            StubHTTP.stub = { request in
+                if request.url?.path == "/api/v1/tasks/cost-test" {
+                    return """
+                    {"output":{"task_status":"SUCCEEDED","results":[{"subtask_status":"SUCCEEDED",
+                    "transcription_url":"https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/result.json"}]}}
+                    """
+                }
+                return """
+                {"properties":{"original_duration_in_milliseconds":1200000},
+                "transcripts":[{"text":"原稿"\(speechFields)}]}
+                """
+            }
+            guard case .finished(let text, let charge) = try await api.poll("cost-test") else {
+                XCTFail("Expected a finished transcription")
+                return
+            }
+            XCTAssertEqual(text, "原稿")
+            XCTAssertEqual(charge.micros, expectedMicros, speechFields)
+        }
+    }
 }
 
 private final class StubHTTP: URLProtocol {
